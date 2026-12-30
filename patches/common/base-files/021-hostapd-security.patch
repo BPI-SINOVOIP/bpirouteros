@@ -1,0 +1,860 @@
+diff --git a/package/network/services/hostapd/Makefile b/package/network/services/hostapd/Makefile
+index 8152497..4b5674c 100644
+--- a/package/network/services/hostapd/Makefile
++++ b/package/network/services/hostapd/Makefile
+@@ -5,7 +5,7 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=hostapd
+-PKG_RELEASE:=6
++PKG_RELEASE:=11
+ 
+ PKG_SOURCE_URL:=https://w1.fi/hostap.git
+ PKG_SOURCE_PROTO:=git
+diff --git a/package/network/services/hostapd/patches/008-VLAN-step-the-station-s-own-group-state-machine.patch b/package/network/services/hostapd/patches/008-VLAN-step-the-station-s-own-group-state-machine.patch
+new file mode 100644
+index 0000000..4ea001c
+--- /dev/null
++++ b/package/network/services/hostapd/patches/008-VLAN-step-the-station-s-own-group-state-machine.patch
+@@ -0,0 +1,40 @@
++From f9e614024d120882c77a9a3c31550630b65309cd Mon Sep 17 00:00:00 2001
++From: Christopher Hill <ch6574@gmail.com>
++Date: Sun, 01 Nov 2026 19:36:15 +0000
++Subject: [PATCH] VLAN: step the station's own group state machine
++
++Minimal backport of the non-MLO part of upstream hostap commit
++ace76dd0f9dcc ("VLAN: Use appropriate group instead of the default VLAN
++group").
++
++wpa_group_sm_step_links() stepped the default (VLAN 0) group state
++machine instead of the group of the VLAN the station is bound to. After a
++GTK rekey on a non-zero VLAN, the VLAN group therefore stayed in SETKEYS
++once all stations had acknowledged group key message 2, and the new GTK
++was only installed as the TX key at the next rekey. Stations that
++(re)associated in between received the new GTK in the 4-way handshake and
++could not decrypt group-addressed frames (mDNS, IPv6 RA/ND, ARP).
++
++The MLO partner-link hunks of the upstream commit are not included, as
++they depend on wpa_select_vlan_wpa_group() (upstream commit dd65e53c9 and
++follow-ups), which is not present in this hostapd version.
++
++OpenWrt main already contains this logic: commit 4abffae9b4e8
++("hostapd: update to 2.12") moved hostapd to hostap_2_12, which includes
++ace76dd0f9dcc, so wpa_group_sm_step_links() there uses sm->group. This
++patch brings the same behaviour to openwrt-25.12 for non-MLO BSSs.
++
++Signed-off-by: Christopher Hill <ch6574@gmail.com>
++---
++
++--- a/src/ap/wpa_auth.c
+++++ b/src/ap/wpa_auth.c
++@@ -6118,7 +6118,7 @@ static void wpa_group_sm_step_links(stru
++ 
++ 	if (!sm || !sm->wpa_auth)
++ 		return;
++-	wpa_group_sm_step(sm->wpa_auth, sm->wpa_auth->group);
+++	wpa_group_sm_step(sm->wpa_auth, sm->group);
++ 
++ #ifdef CONFIG_IEEE80211BE
++ 	for_each_sm_auth(sm, link_id) {
+diff --git a/package/network/services/hostapd/patches/040-Require-network_ctx-and-AKMP-match-for-accepting-PMK.patch b/package/network/services/hostapd/patches/040-Require-network_ctx-and-AKMP-match-for-accepting-PMK.patch
+new file mode 100644
+index 0000000..3c05eaf
+--- /dev/null
++++ b/package/network/services/hostapd/patches/040-Require-network_ctx-and-AKMP-match-for-accepting-PMK.patch
+@@ -0,0 +1,34 @@
++From de5e73a03c34d83568afb3183b2b28c8d7641a30 Mon Sep 17 00:00:00 2001
++From: Jouni Malinen <jouni.malinen@oss.qualcomm.com>
++Date: Mon, 6 Jul 2026 15:33:11 +0300
++Subject: Require network_ctx and AKMP match for accepting PMKSA entry
++
++When wpa_supplicant was processing EAPOL-Key msg 1/4 with a PMKID
++indicated by the AP/Authenticator, a PMKSA for the same AA was accepted
++without enforcing matching network_ctx (i.e., same network configuration
++block) and AKMP. This could allow misbehaving APs to make wpa_supplicant
++use an unacceptable PMKSA entry that was generated for a different
++network for AKMP under certain conditions. This could result in showing
++a connection to an incorrect network when an attacker has credentials to
++one network in wpa_supplicant configuration, but not to another network.
++
++Fix this by accepting the PMKID to set the PMKSA for an association only
++if the PMKSA with the same PMKID is for the same network and was
++generated using the same AKMP.
++
++Signed-off-by: Jouni Malinen <jouni.malinen@oss.qualcomm.com>
++---
++ src/rsn_supp/wpa.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++--- a/src/rsn_supp/wpa.c
+++++ b/src/rsn_supp/wpa.c
++@@ -320,7 +320,7 @@ static int wpa_supplicant_get_pmk(struct
++ 		 * matching PMKSA cache entry here. */
++ 		sm->cur_pmksa = pmksa_cache_get(sm->pmksa, src_addr,
++ 						sm->own_addr, pmkid,
++-						NULL, 0);
+++						sm->network_ctx, sm->key_mgmt);
++ 		if (sm->cur_pmksa) {
++ 			wpa_dbg(sm->ctx->msg_ctx, MSG_DEBUG,
++ 				"RSN: found matching PMKID from PMKSA cache");
+diff --git a/package/network/services/hostapd/patches/041-SAE-Fix-crash-due-to-NULL-pointer-dereference-in-H2E.patch b/package/network/services/hostapd/patches/041-SAE-Fix-crash-due-to-NULL-pointer-dereference-in-H2E.patch
+new file mode 100644
+index 0000000..1b67bb5
+--- /dev/null
++++ b/package/network/services/hostapd/patches/041-SAE-Fix-crash-due-to-NULL-pointer-dereference-in-H2E.patch
+@@ -0,0 +1,44 @@
++From f12d55ff652ab2e367425c1392510d10d8b9f638 Mon Sep 17 00:00:00 2001
++From: Jimi Chen <jimictw@google.com>
++Date: Thu, 21 May 2026 06:56:54 +0000
++Subject: SAE: Fix crash due to NULL pointer dereference in H2E parsing
++
++In H2E (Hash-to-Element) mode, sae_parse_commit() parses the optional
++Anti-Clogging Token Container by calling sae_parse_token_container().
++
++However, callers of sae_parse_commit() that do not require retrieving
++the anti-clogging token (such as PASN initiator/responder and SME auth)
++pass NULL for the token and token_len output arguments.
++
++If the peer sends a Commit frame containing a valid Anti-Clogging
++Token Container element, sae_parse_token_container() unconditionally
++sets *token and *token_len, resulting in a NULL pointer dereference
++(SIGSEGV) and crashing wpa_supplicant.
++
++Fix this by adding NULL checks before writing to token and token_len.
++Update the debug log to print the token directly using 'pos'.
++
++Fixes: 5e32fb0170f4 ("SAE: Use Anti-Clogging Token Container element with H2E")
++Signed-off-by: Amarnath Hullur Subramanyam <amarnathhs@google.com>
++---
++ src/common/sae.c | 8 +++++---
++ 1 file changed, 5 insertions(+), 3 deletions(-)
++
++--- a/src/common/sae.c
+++++ b/src/common/sae.c
++@@ -1893,10 +1893,12 @@ static void sae_parse_token_container(st
++ {
++ 	if (!sae_is_token_container_elem(pos, end))
++ 		return;
++-	*token = pos + 3;
++-	*token_len = pos[1] - 1;
+++	if (token)
+++		*token = pos + 3;
+++	if (token_len)
+++		*token_len = pos[1] - 1;
++ 	wpa_hexdump(MSG_DEBUG, "SAE: Anti-Clogging Token (in container)",
++-		    *token, *token_len);
+++		    pos + 3, pos[1] - 1);
++ }
++ 
++ 
+diff --git a/package/network/services/hostapd/patches/042-mesh-Reject-AMPE-MIC-element-with-length-AES_BLOCK_S.patch b/package/network/services/hostapd/patches/042-mesh-Reject-AMPE-MIC-element-with-length-AES_BLOCK_S.patch
+new file mode 100644
+index 0000000..819c134
+--- /dev/null
++++ b/package/network/services/hostapd/patches/042-mesh-Reject-AMPE-MIC-element-with-length-AES_BLOCK_S.patch
+@@ -0,0 +1,36 @@
++From 0ef47396926cb8ce4827b6a5a593ebfc270b8e06 Mon Sep 17 00:00:00 2001
++From: Mingyu Jung <me@6r33n.kr>
++Date: Wed, 29 Jul 2026 22:12:12 +0900
++Subject: mesh: Reject AMPE MIC element with length != AES_BLOCK_SIZE
++
++mesh_rsn_process_ampe() positioned the AMPE decrypt output at
++elems->mic + elems->mic_len and only required elems->mic_len to be at
++least AES_BLOCK_SIZE (16). The SIV tag is always exactly one AES block,
++so a peer that sent a MIC element longer than 16 octets pushed ampe_buf
++forward by mic_len while aes_siv_decrypt() still wrote
++crypt_len - AES_BLOCK_SIZE plaintext bytes there (before the tag is
++verified), ending (mic_len - 16) bytes past the received frame buffer.
++
++With a 255-octet MIC element this results in a 239-byte out-of-bounds
++heap write of attacker controlled content, reachable from a mesh peer
++that is able to complete SAE authentication successfully (i.e., knows
++the password).
++
++Require the MIC element to be exactly AES_BLOCK_SIZE to avoid this.
++
++Signed-off-by: Mingyu Jung <me@6r33n.kr>
++---
++ wpa_supplicant/mesh_rsn.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++--- a/wpa_supplicant/mesh_rsn.c
+++++ b/wpa_supplicant/mesh_rsn.c
++@@ -679,7 +679,7 @@ int mesh_rsn_process_ampe(struct wpa_sup
++ 		return -1;
++ 	}
++ 
++-	if (!elems->mic || elems->mic_len < AES_BLOCK_SIZE) {
+++	if (!elems->mic || elems->mic_len != AES_BLOCK_SIZE) {
++ 		wpa_msg(wpa_s, MSG_DEBUG, "Mesh RSN: missing mic ie");
++ 		return -1;
++ 	}
+diff --git a/package/network/services/hostapd/patches/043-RADIUS-Fix-Message-Authenticator-attribute-validatio.patch b/package/network/services/hostapd/patches/043-RADIUS-Fix-Message-Authenticator-attribute-validatio.patch
+new file mode 100644
+index 0000000..b393507
+--- /dev/null
++++ b/package/network/services/hostapd/patches/043-RADIUS-Fix-Message-Authenticator-attribute-validatio.patch
+@@ -0,0 +1,48 @@
++From aa02cfa569477f67f3915c8b9a83d1a7ca93693d Mon Sep 17 00:00:00 2001
++From: Jouni Malinen <jouni.malinen@oss.qualcomm.com>
++Date: Fri, 14 Aug 2026 11:20:34 +0300
++Subject: RADIUS: Fix Message-Authenticator attribute validation
++
++The length of the Message-Authenticator attribute was not verified to be
++sufficiently long to contain the HMAC-MD5 value before checking that
++value when checking it from received RADIUS messages. This could result
++in reading and writing 16 bytes beyond the end of the message buffer
++when processing a specifically constructed malformed message. The
++written part is a temporary zeroing followed by restoring the original
++contents and the main potential impact from this would be process
++termination.
++
++Discovered and reported by BreachX Zero Day Labs, using Typhon AI Mil
++v2. Contributing Researcher: Vivek Parikh.
++
++Signed-off-by: Jouni Malinen <jouni.malinen@oss.qualcomm.com>
++---
++ src/radius/radius.c | 10 ++++++++++
++ 1 file changed, 10 insertions(+)
++
++--- a/src/radius/radius.c
+++++ b/src/radius/radius.c
++@@ -695,6 +695,11 @@ int radius_msg_verify_das_req(struct rad
++ 		return 0;
++ 	}
++ 
+++	if (attr->length != sizeof(*attr) + MD5_MAC_LEN) {
+++		wpa_printf(MSG_WARNING, "Invalid Message-Authenticator length");
+++		return 1;
+++	}
+++
++ 	os_memcpy(orig, attr + 1, MD5_MAC_LEN);
++ 	os_memset(attr + 1, 0, MD5_MAC_LEN);
++ 	os_memcpy(orig_authenticator, msg->hdr->authenticator,
++@@ -993,6 +998,11 @@ int radius_msg_verify_msg_auth(struct ra
++ 		return 1;
++ 	}
++ 
+++	if (attr->length != sizeof(*attr) + MD5_MAC_LEN) {
+++		wpa_printf(MSG_INFO, "Invalid Message-Authenticator length");
+++		return 1;
+++	}
+++
++ 	os_memcpy(orig, attr + 1, MD5_MAC_LEN);
++ 	os_memset(attr + 1, 0, MD5_MAC_LEN);
++ 	if (req_auth) {
+diff --git a/package/network/services/hostapd/patches/050-Fix-OpenWrt-13156.patch b/package/network/services/hostapd/patches/050-Fix-OpenWrt-13156.patch
+deleted file mode 100644
+index d065582..0000000
+--- a/package/network/services/hostapd/patches/050-Fix-OpenWrt-13156.patch
++++ /dev/null
+@@ -1,63 +0,0 @@
+-From 26cd9bafc1d25e602952ee86cd2a5b8c3a995490 Mon Sep 17 00:00:00 2001
+-From: Stijn Tintel <stijn@linux-ipv6.be>
+-Date: Fri, 28 Jul 2023 16:27:47 +0300
+-Subject: [PATCH] Revert "Do prune_association only after the STA is
+- authorized"
+-
+-Commit e978072baaca ("Do prune_association only after the STA is
+-authorized") causes issues when an STA roams from one interface to
+-another interface on the same PHY. The mt7915 driver is not able to
+-handle this properly. While the commits fixes a DoS, there are other
+-devices and drivers with the same limitation, so revert to the orginal
+-behavior for now, until we have a better solution in place.
+-
+-Ref: https://github.com/openwrt/openwrt/issues/13156
+-Signed-off-by: Stijn Tintel <stijn@linux-ipv6.be>
+----
+- src/ap/hostapd.c  | 14 +++++++++++---
+- src/ap/sta_info.c |  3 ---
+- 2 files changed, 11 insertions(+), 6 deletions(-)
+-
+---- a/src/ap/hostapd.c
+-+++ b/src/ap/hostapd.c
+-@@ -4110,6 +4110,8 @@ int hostapd_remove_iface(struct hapd_int
+- void hostapd_new_assoc_sta(struct hostapd_data *hapd, struct sta_info *sta,
+- 			   int reassoc)
+- {
+-+	int mld_assoc_link_id = -1;
+-+
+- 	if (hapd->tkip_countermeasures) {
+- 		hostapd_drv_sta_deauth(hapd, sta->addr,
+- 				       WLAN_REASON_MICHAEL_MIC_FAILURE);
+-@@ -4117,10 +4119,16 @@ void hostapd_new_assoc_sta(struct hostap
+- 	}
+- 
+- #ifdef CONFIG_IEEE80211BE
+--	if (ap_sta_is_mld(hapd, sta) &&
+--	    sta->mld_assoc_link_id != hapd->mld_link_id)
+--		return;
+-+	if (ap_sta_is_mld(hapd, sta)) {
+-+		if (sta->mld_assoc_link_id == hapd->mld_link_id) {
+-+			mld_assoc_link_id = sta->mld_assoc_link_id;
+-+		} else {
+-+			return;
+-+		}
+-+	}
+- #endif /* CONFIG_IEEE80211BE */
+-+        if (mld_assoc_link_id != -2)
+-+		hostapd_prune_associations(hapd, sta->addr, mld_assoc_link_id);
+- 
+- 	ap_sta_clear_disconnect_timeouts(hapd, sta);
+- 	ap_sta_clear_assoc_timeout(hapd, sta);
+---- a/src/ap/sta_info.c
+-+++ b/src/ap/sta_info.c
+-@@ -1554,9 +1554,6 @@ bool ap_sta_set_authorized_flag(struct h
+- 				mld_assoc_link_id = -2;
+- 		}
+- #endif /* CONFIG_IEEE80211BE */
+--		if (mld_assoc_link_id != -2)
+--			hostapd_prune_associations(hapd, sta->addr,
+--						   mld_assoc_link_id);
+- 		sta->flags |= WLAN_STA_AUTHORIZED;
+- 	} else {
+- 		sta->flags &= ~WLAN_STA_AUTHORIZED;
+diff --git a/package/network/services/hostapd/patches/190-hostapd-Fix-hostapd-crash-if-setup-a-iface-with-.patch b/package/network/services/hostapd/patches/190-hostapd-Fix-hostapd-crash-if-setup-a-iface-with-.patch
+index d05f272..4357f57 100644
+--- a/package/network/services/hostapd/patches/190-hostapd-Fix-hostapd-crash-if-setup-a-iface-with-.patch
++++ b/package/network/services/hostapd/patches/190-hostapd-Fix-hostapd-crash-if-setup-a-iface-with-.patch
+@@ -34,7 +34,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
+  				hostapd_deinit_driver(
+  					hapd_iface->bss[0]->driver,
+  					hapd_iface->bss[0]->drv_priv,
+-@@ -5135,6 +5136,9 @@ int hostapd_mld_remove_link(struct hosta
++@@ -5127,6 +5128,9 @@ int hostapd_mld_remove_link(struct hosta
+  	if (!mld)
+  		return -1;
+  
+diff --git a/package/network/services/hostapd/patches/600-ubus_support.patch b/package/network/services/hostapd/patches/600-ubus_support.patch
+index f383691..796d825 100644
+--- a/package/network/services/hostapd/patches/600-ubus_support.patch
++++ b/package/network/services/hostapd/patches/600-ubus_support.patch
+@@ -295,11 +295,13 @@ probe/assoc/auth requests via object subscribe.
+  }
+  
+  
+-@@ -407,6 +410,7 @@ void hostapd_handle_radio_measurement(st
++@@ -406,7 +409,8 @@ void hostapd_handle_radio_measurement(st
++ 		hostapd_handle_nei_report_req(hapd, buf, len);
+  		break;
+  	case WLAN_RRM_LINK_MEASUREMENT_REPORT:
+- 		hostapd_handle_link_mesr_report(hapd, buf, len);
+-+		hostapd_ubus_handle_link_measurement(hapd, buf, len);
++-		hostapd_handle_link_mesr_report(hapd, buf, len);
+++		if (!hostapd_ubus_handle_link_measurement(hapd, buf, len))
+++			hostapd_handle_link_mesr_report(hapd, buf, len);
+  		break;
+  	default:
+  		wpa_printf(MSG_DEBUG, "RRM action %u is not supported",
+@@ -321,7 +323,7 @@ probe/assoc/auth requests via object subscribe.
+  		ap_free_sta(hapd, sta);
+  		break;
+  	}
+-@@ -1590,17 +1592,30 @@ void ap_sta_set_authorized_event(struct
++@@ -1593,17 +1595,30 @@ void ap_sta_set_authorized_event(struct
+  		os_snprintf(buf, sizeof(buf), MACSTR, MAC2STR(sta->addr));
+  
+  	if (authorized) {
+@@ -352,7 +354,7 @@ probe/assoc/auth requests via object subscribe.
+  
+  #ifdef CONFIG_P2P
+  		if (wpa_auth_get_ip_addr(sta->wpa_sm, ip_addr_buf) == 0) {
+-@@ -1612,6 +1627,13 @@ void ap_sta_set_authorized_event(struct
++@@ -1615,6 +1630,13 @@ void ap_sta_set_authorized_event(struct
+  		}
+  #endif /* CONFIG_P2P */
+  
+@@ -366,7 +368,7 @@ probe/assoc/auth requests via object subscribe.
+  		keyid = ap_sta_wpa_get_keyid(hapd, sta);
+  		if (keyid) {
+  			os_snprintf(keyid_buf, sizeof(keyid_buf),
+-@@ -1636,17 +1658,19 @@ void ap_sta_set_authorized_event(struct
++@@ -1639,17 +1661,19 @@ void ap_sta_set_authorized_event(struct
+  				    " vlanid=%u", sta->vlan_id);
+  #endif /* CONFIG_NO_VLAN */
+  
+diff --git a/package/network/services/hostapd/patches/601-ucode_support.patch b/package/network/services/hostapd/patches/601-ucode_support.patch
+index 421ebbe..6b0798c 100644
+--- a/package/network/services/hostapd/patches/601-ucode_support.patch
++++ b/package/network/services/hostapd/patches/601-ucode_support.patch
+@@ -489,7 +489,7 @@ as adding/removing interfaces.
+  	os_free(sta);
+  }
+  
+-@@ -1576,6 +1581,8 @@ void ap_sta_set_authorized_event(struct
++@@ -1579,6 +1584,8 @@ void ap_sta_set_authorized_event(struct
+  #endif /* CONFIG_P2P */
+  	const u8 *ip_ptr = NULL;
+  
+diff --git a/package/network/services/hostapd/patches/763-radius-wispr.patch b/package/network/services/hostapd/patches/763-radius-wispr.patch
+index c96ef11..21a9d5b 100644
+--- a/package/network/services/hostapd/patches/763-radius-wispr.patch
++++ b/package/network/services/hostapd/patches/763-radius-wispr.patch
+@@ -46,7 +46,7 @@
+  	enum mesh_plink_state plink_state;
+ --- a/src/radius/radius.c
+ +++ b/src/radius/radius.c
+-@@ -1377,6 +1377,35 @@ radius_msg_get_cisco_keys(struct radius_
++@@ -1387,6 +1387,35 @@ radius_msg_get_cisco_keys(struct radius_
+  	return keys;
+  }
+  
+diff --git a/package/network/services/hostapd/patches/803-hostapd-fix-80211be-build.patch b/package/network/services/hostapd/patches/803-hostapd-fix-80211be-build.patch
+index 78034fb..2b05a1e 100644
+--- a/package/network/services/hostapd/patches/803-hostapd-fix-80211be-build.patch
++++ b/package/network/services/hostapd/patches/803-hostapd-fix-80211be-build.patch
+@@ -1,6 +1,6 @@
+ --- a/src/ap/sta_info.c
+ +++ b/src/ap/sta_info.c
+-@@ -1981,3 +1981,22 @@ void ap_sta_free_sta_profile(struct mld_
++@@ -1984,3 +1984,22 @@ void ap_sta_free_sta_profile(struct mld_
+  	}
+  }
+  #endif /* CONFIG_IEEE80211BE */
+diff --git a/package/network/services/hostapd/patches/927-FT-use-the-VLAN-ID-of-the-PSK-with-ft_psk_generate_local.patch b/package/network/services/hostapd/patches/927-FT-use-the-VLAN-ID-of-the-PSK-with-ft_psk_generate_local.patch
+new file mode 100644
+index 0000000..babbccc
+--- /dev/null
++++ b/package/network/services/hostapd/patches/927-FT-use-the-VLAN-ID-of-the-PSK-with-ft_psk_generate_local.patch
+@@ -0,0 +1,79 @@
++From ad66108dbc5a8a28b7164c6cd05eda6550f94481 Mon Sep 17 00:00:00 2001
++From: =?UTF-8?q?Old=C5=99ich=20Jedli=C4=8Dka?= <oldium.pro@gmail.com>
++Date: Fri, 20 Nov 2026 20:35:22 +0100
++Subject: [PATCH] FT: Use the VLAN ID of the PSK with ft_psk_generate_local=1
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++A PSK in wpa_psk_file can have a VLAN ID (vlanid=<VLAN ID>). After the
++4-way handshake, wpa_auth_update_vlan() assigns the STA to the VLAN of
++the PSK that matched. With ft_psk_generate_local=1, FT-PSK finds the
++PSK in wpa_ft_psk_pmk_r1() without fetching its VLAN ID, and
++wpa_ft_set_vlan() then sets the VLAN that the STA entry on the target
++AP has, which is normally none. The STA thus leaves the VLAN of its PSK
++when it roams with FT.
++
++Fetch the VLAN ID together with the PSK. If the matching PSK has a VLAN
++ID, use it as the VLAN of the STA in place of the VLAN of the STA
++entry, which wpa_auth_update_vlan() replaces in the same way. Leave the
++VLAN as it is with CONFIG_NO_VLAN, where wpa_auth_update_vlan() does
++not change it either.
++
++This is based on a fix by regae in an OpenWrt fork:
++https://github.com/regae/openwrt/commit/f5c03f58cf7ee11d5eee3805d78d83786c21adaa
++
++Backport of hostap commit ad66108dbc5a.
++
++Signed-off-by: Oldřich Jedlička <oldium.pro@gmail.com>
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++--- a/src/ap/wpa_auth_ft.c
+++++ b/src/ap/wpa_auth_ft.c
++@@ -664,12 +664,12 @@ static int wpa_ft_action_send(struct wpa
++ 
++ static const u8 * wpa_ft_get_psk(struct wpa_authenticator *wpa_auth,
++ 				 const u8 *addr, const u8 *p2p_dev_addr,
++-				 const u8 *prev_psk)
+++				 const u8 *prev_psk, int *vlan_id)
++ {
++ 	if (wpa_auth->cb->get_psk == NULL)
++ 		return NULL;
++ 	return wpa_auth->cb->get_psk(wpa_auth->cb_ctx, addr, p2p_dev_addr,
++-				     prev_psk, NULL, NULL);
+++				     prev_psk, NULL, vlan_id);
++ }
++ 
++ 
++@@ -2975,12 +2975,13 @@ static int wpa_ft_psk_pmk_r1(struct wpa_
++ 	const u8 *ssid = wpa_auth->conf.ssid;
++ 	size_t ssid_len = wpa_auth->conf.ssid_len;
++ 	int pairwise;
+++	int vlan_id = 0;
++ 
++ 	pairwise = sm->pairwise;
++ 
++ 	for (;;) {
++ 		pmk = wpa_ft_get_psk(wpa_auth, sm->addr, sm->p2p_dev_addr,
++-				     pmk);
+++				     pmk, &vlan_id);
++ 		if (pmk == NULL)
++ 			break;
++ 
++@@ -3002,6 +3003,16 @@ static int wpa_ft_psk_pmk_r1(struct wpa_
++ 			*out_pairwise = pairwise;
++ 		os_memcpy(sm->PMK, pmk, PMK_LEN);
++ 		sm->pmk_len = PMK_LEN;
+++#ifndef CONFIG_NO_VLAN
+++		if (out_vlan && vlan_id) {
+++			/* The VLAN ID of the PSK replaces the VLAN of the STA
+++			 * as in wpa_auth_update_vlan() after the 4-way
+++			 * handshake. */
+++			os_memset(out_vlan, 0, sizeof(*out_vlan));
+++			out_vlan->notempty = 1;
+++			out_vlan->untagged = vlan_id;
+++		} else
+++#endif /* CONFIG_NO_VLAN */
++ 		if (out_vlan &&
++ 		    wpa_ft_get_vlan(sm->wpa_auth, sm->addr, out_vlan) < 0) {
++ 			wpa_printf(MSG_DEBUG, "FT: vlan not available for STA "
+diff --git a/package/network/services/hostapd/src/src/ap/ubus.c b/package/network/services/hostapd/src/src/ap/ubus.c
+index 8197fd5..b00c081 100644
+--- a/package/network/services/hostapd/src/src/ap/ubus.c
++++ b/package/network/services/hostapd/src/src/ap/ubus.c
+@@ -123,21 +123,33 @@ static void
+ hostapd_bss_del_ban(void *eloop_data, void *user_ctx)
+ {
+ 	struct ubus_banned_client *ban = eloop_data;
+-	struct hostapd_data *hapd = user_ctx;
++	struct hostapd_ubus_bss *ubus = user_ctx;
+ 
+-	avl_delete(&hapd->ubus.banned, &ban->avl);
++	avl_delete(&ubus->banned, &ban->avl);
+ 	free(ban);
+ }
+ 
++static void
++hostapd_bss_flush_bans(struct hostapd_ubus_bss *ubus)
++{
++	struct ubus_banned_client *ban, *tmp;
++
++	avl_for_each_element_safe(&ubus->banned, ban, avl, tmp) {
++		eloop_cancel_timeout(hostapd_bss_del_ban, ban, ubus);
++		hostapd_bss_del_ban(ban, ubus);
++	}
++}
++
+ static void
+ hostapd_bss_ban_client(struct hostapd_data *hapd, u8 *addr, int time)
+ {
++	struct hostapd_ubus_bss *ubus = &hapd->ubus;
+ 	struct ubus_banned_client *ban;
+ 
+ 	if (time < 0)
+ 		time = 0;
+ 
+-	ban = avl_find_element(&hapd->ubus.banned, addr, ban, avl);
++	ban = avl_find_element(&ubus->banned, addr, ban, avl);
+ 	if (!ban) {
+ 		if (!time)
+ 			return;
+@@ -145,16 +157,16 @@ hostapd_bss_ban_client(struct hostapd_data *hapd, u8 *addr, int time)
+ 		ban = os_zalloc(sizeof(*ban));
+ 		memcpy(ban->addr, addr, sizeof(ban->addr));
+ 		ban->avl.key = ban->addr;
+-		avl_insert(&hapd->ubus.banned, &ban->avl);
++		avl_insert(&ubus->banned, &ban->avl);
+ 	} else {
+-		eloop_cancel_timeout(hostapd_bss_del_ban, ban, hapd);
++		eloop_cancel_timeout(hostapd_bss_del_ban, ban, ubus);
+ 		if (!time) {
+-			hostapd_bss_del_ban(ban, hapd);
++			hostapd_bss_del_ban(ban, ubus);
+ 			return;
+ 		}
+ 	}
+ 
+-	eloop_register_timeout(0, time * 1000, hostapd_bss_del_ban, ban, hapd);
++	eloop_register_timeout(0, time * 1000, hostapd_bss_del_ban, ban, ubus);
+ }
+ 
+ static int
+@@ -1309,7 +1321,7 @@ hostapd_rrm_lm_req(struct ubus_context *ctx, struct ubus_object *obj,
+ 
+ 	wpabuf_put_u8(buf, WLAN_ACTION_RADIO_MEASUREMENT);
+ 	wpabuf_put_u8(buf, WLAN_RRM_LINK_MEASUREMENT_REQUEST);
+-	wpabuf_put_u8(buf, 1);
++	wpabuf_put_u8(buf, UBUS_LMR_TOKEN);
+ 	/* TX-Power used */
+ 	wpabuf_put_u8(buf, txp_used);
+ 	/* Max TX Power */
+@@ -1326,7 +1338,7 @@ hostapd_rrm_lm_req(struct ubus_context *ctx, struct ubus_object *obj,
+ }
+ 
+ 
+-void hostapd_ubus_handle_link_measurement(struct hostapd_data *hapd, const u8 *data, size_t len)
++int hostapd_ubus_handle_link_measurement(struct hostapd_data *hapd, const u8 *data, size_t len)
+ {
+ 	const struct ieee80211_mgmt *mgmt = (const struct ieee80211_mgmt *) data;
+ 	const u8 *pos, *end;
+@@ -1337,10 +1349,11 @@ void hostapd_ubus_handle_link_measurement(struct hostapd_data *hapd, const u8 *d
+ 	pos = mgmt->u.action.u.rrm.variable;
+ 
+ 	if (end - pos < 8)
+-		return;
++		return false; /* We will not handle this LMR, passing to upstream handler. */
+ 
+-	if (!hapd->ubus.obj.has_subscribers)
+-		return;
++	if (!hapd->ubus.obj.has_subscribers || token != UBUS_LMR_TOKEN
++	    || (hapd->link_mesr_req_active && token == hapd->link_measurement_req_token))
++		return false;
+ 
+ 	blob_buf_init(&b, 0);
+ 	blobmsg_add_macaddr(&b, "address", mgmt->sa);
+@@ -1351,6 +1364,7 @@ void hostapd_ubus_handle_link_measurement(struct hostapd_data *hapd, const u8 *d
+ 	blobmsg_add_u16(&b, "rsni", pos[7]);
+ 
+ 	ubus_notify(ctx, &hapd->ubus.obj, "link-measurement-report", b.head, -1);
++	return true;
+ }
+ 
+ 
+@@ -1359,21 +1373,59 @@ void hostapd_ubus_handle_link_measurement(struct hostapd_data *hapd, const u8 *d
+ static int
+ hostapd_bss_tr_send(struct hostapd_data *hapd, u8 *addr, bool disassoc_imminent, bool abridged,
+ 		    u16 disassoc_timer, u8 validity_period, u8 dialog_token,
+-		    struct blob_attr *neighbors, u8 mbo_reason, u8 cell_pref, u8 reassoc_delay)
++		    struct blob_attr *neighbors, bool mbo, u8 mbo_reason, u8 cell_pref,
++		    u16 reassoc_delay)
+ {
+ 	struct blob_attr *cur;
+ 	struct sta_info *sta;
+ 	int nr_len = 0;
+ 	int rem;
++	int ret;
+ 	u8 *nr = NULL;
+ 	u8 req_mode = 0;
+-	u8 mbo[10];
++	u8 mbo_buf[10];
+ 	size_t mbo_len = 0;
+ 
+ 	sta = ap_get_sta(hapd, addr);
+ 	if (!sta)
+ 		return UBUS_STATUS_NOT_FOUND;
+ 
++#ifdef CONFIG_MBO
++	/* Only describe the transition in MBO terms when the caller asked for
++	 * it. Building the attributes unconditionally put whatever the caller
++	 * left unset into the frame. */
++	if (mbo) {
++		u8 *mbo_pos = mbo_buf;
++
++		if (mbo_reason > MBO_TRANSITION_REASON_PREMIUM_AP)
++			return UBUS_STATUS_INVALID_ARGUMENT;
++
++		if (cell_pref != MBO_CELL_PREF_EXCLUDED &&
++		    cell_pref != MBO_CELL_PREF_NO_USE &&
++		    cell_pref != MBO_CELL_PREF_USE)
++			return UBUS_STATUS_INVALID_ARGUMENT;
++
++		if (reassoc_delay && !disassoc_imminent)
++			return UBUS_STATUS_INVALID_ARGUMENT;
++
++		*mbo_pos++ = MBO_ATTR_ID_TRANSITION_REASON;
++		*mbo_pos++ = 1;
++		*mbo_pos++ = mbo_reason;
++		*mbo_pos++ = MBO_ATTR_ID_CELL_DATA_PREF;
++		*mbo_pos++ = 1;
++		*mbo_pos++ = cell_pref;
++
++		if (reassoc_delay) {
++			*mbo_pos++ = MBO_ATTR_ID_ASSOC_RETRY_DELAY;
++			*mbo_pos++ = 2;
++			WPA_PUT_LE16(mbo_pos, reassoc_delay);
++			mbo_pos += 2;
++		}
++
++		mbo_len = mbo_pos - mbo_buf;
++	}
++#endif
++
+ 	if (neighbors) {
+ 		u8 *nr_cur;
+ 
+@@ -1403,7 +1455,7 @@ hostapd_bss_tr_send(struct hostapd_data *hapd, u8 *addr, bool disassoc_imminent,
+ 			*nr_cur++ = WLAN_EID_NEIGHBOR_REPORT;
+ 			*nr_cur++ = (u8) len;
+ 			if (hexstr2bin(blobmsg_data(cur), nr_cur, len)) {
+-				free(nr);
++				os_free(nr);
+ 				return UBUS_STATUS_INVALID_ARGUMENT;
+ 			}
+ 
+@@ -1420,40 +1472,11 @@ hostapd_bss_tr_send(struct hostapd_data *hapd, u8 *addr, bool disassoc_imminent,
+ 	if (disassoc_imminent)
+ 		req_mode |= WNM_BSS_TM_REQ_DISASSOC_IMMINENT;
+ 
+-#ifdef CONFIG_MBO
+-	u8 *mbo_pos = mbo;
+-
+-	if (mbo_reason > MBO_TRANSITION_REASON_PREMIUM_AP)
+-		return UBUS_STATUS_INVALID_ARGUMENT;
+-
+-	if (cell_pref != 0 && cell_pref != 1 && cell_pref != 255)
+-		return UBUS_STATUS_INVALID_ARGUMENT;
+-
+-	if (reassoc_delay > 65535 || (reassoc_delay && !disassoc_imminent))
+-		return UBUS_STATUS_INVALID_ARGUMENT;
+-
+-	*mbo_pos++ = MBO_ATTR_ID_TRANSITION_REASON;
+-	*mbo_pos++ = 1;
+-	*mbo_pos++ = mbo_reason;
+-	*mbo_pos++ = MBO_ATTR_ID_CELL_DATA_PREF;
+-	*mbo_pos++ = 1;
+-	*mbo_pos++ = cell_pref;
+-
+-	if (reassoc_delay) {
+-		*mbo_pos++ = MBO_ATTR_ID_ASSOC_RETRY_DELAY;
+-		*mbo_pos++ = 2;
+-		WPA_PUT_LE16(mbo_pos, reassoc_delay);
+-		mbo_pos += 2;
+-	}
+-
+-	mbo_len = mbo_pos - mbo;
+-#endif
+-
+-	if (wnm_send_bss_tm_req(hapd, sta, req_mode, disassoc_timer, validity_period, NULL,
+-				dialog_token, NULL, nr, nr_len, mbo_len ? mbo : NULL, mbo_len))
+-		return UBUS_STATUS_UNKNOWN_ERROR;
++	ret = wnm_send_bss_tm_req(hapd, sta, req_mode, disassoc_timer, validity_period, NULL,
++				  dialog_token, NULL, nr, nr_len, mbo_len ? mbo_buf : NULL, mbo_len);
++	os_free(nr);
+ 
+-	return 0;
++	return ret ? UBUS_STATUS_UNKNOWN_ERROR : 0;
+ }
+ 
+ enum {
+@@ -1501,9 +1524,10 @@ hostapd_bss_transition_request(struct ubus_context *ctx, struct ubus_object *obj
+ 	u32 dialog_token = 1;
+ 	bool abridged;
+ 	bool da_imminent;
+-	u8 mbo_reason;
+-	u8 cell_pref;
+-	u8 reassoc_delay;
++	bool mbo = false;
++	u32 mbo_reason = MBO_TRANSITION_REASON_UNSPECIFIED;
++	u32 cell_pref = MBO_CELL_PREF_NO_USE;
++	u32 reassoc_delay = 0;
+ 
+ 	blobmsg_parse(bss_tr_policy, __BSS_TR_DISASSOC_MAX, tb, blob_data(msg), blob_len(msg));
+ 
+@@ -1526,18 +1550,31 @@ hostapd_bss_transition_request(struct ubus_context *ctx, struct ubus_object *obj
+ 	abridged = !!(tb[BSS_TR_ABRIDGED] && blobmsg_get_bool(tb[BSS_TR_ABRIDGED]));
+ 
+ #ifdef CONFIG_MBO
+-	if (tb[BSS_TR_MBO_REASON])
++	if (tb[BSS_TR_MBO_REASON]) {
+ 		mbo_reason = blobmsg_get_u32(tb[BSS_TR_MBO_REASON]);
++		mbo = true;
++	}
+ 
+-	if (tb[BSS_TR_CELL_PREF])
++	if (tb[BSS_TR_CELL_PREF]) {
+ 		cell_pref = blobmsg_get_u32(tb[BSS_TR_CELL_PREF]);
++		mbo = true;
++	}
+ 
+-	if (tb[BSS_TR_REASSOC_DELAY])
++	if (tb[BSS_TR_REASSOC_DELAY]) {
+ 		reassoc_delay = blobmsg_get_u32(tb[BSS_TR_REASSOC_DELAY]);
++		mbo = true;
++	}
++
++	if (mbo_reason > 0xff || cell_pref > 0xff || reassoc_delay > 0xffff)
++		return UBUS_STATUS_INVALID_ARGUMENT;
+ #endif
+ 
++	if (dialog_token > 0xff || valid_period > 0xff || da_timer > 0xffff)
++		return UBUS_STATUS_INVALID_ARGUMENT;
++
+ 	return hostapd_bss_tr_send(hapd, addr, da_imminent, abridged, da_timer, valid_period,
+-				   dialog_token, tb[BSS_TR_NEIGHBORS], mbo_reason, cell_pref, reassoc_delay);
++				   dialog_token, tb[BSS_TR_NEIGHBORS], mbo, mbo_reason, cell_pref,
++				   reassoc_delay);
+ }
+ #endif
+ 
+@@ -1794,7 +1831,8 @@ void hostapd_ubus_add_bss(struct hostapd_data *hapd)
+ 		obj->n_methods = bss_object_type.n_methods;
+ 	}
+ 	ret = ubus_add_object(ctx, obj);
+-	hostapd_ubus_ref_inc();
++	if (!ret)
++		hostapd_ubus_ref_inc();
+ }
+ 
+ void hostapd_ubus_free_bss(struct hostapd_data *hapd)
+@@ -1807,14 +1845,14 @@ void hostapd_ubus_free_bss(struct hostapd_data *hapd)
+ 		return;
+ #endif
+ 
+-	if (!ctx)
+-		return;
+-
+-	if (obj->id) {
++	if (ctx && obj->id) {
+ 		ubus_remove_object(ctx, obj);
+ 		hostapd_ubus_ref_dec();
+ 	}
+ 
++	if (name)
++		hostapd_bss_flush_bans(&hapd->ubus);
++
+ 	free(name);
+ 	obj->name = NULL;
+ }
+diff --git a/package/network/services/hostapd/src/src/ap/ubus.h b/package/network/services/hostapd/src/src/ap/ubus.h
+index 055a18c..d8ebbad 100644
+--- a/package/network/services/hostapd/src/src/ap/ubus.h
++++ b/package/network/services/hostapd/src/src/ap/ubus.h
+@@ -34,6 +34,8 @@ struct sta_info;
+ #include <libubox/avl.h>
+ #include <libubus.h>
+ 
++#define UBUS_LMR_TOKEN 1
++
+ struct hostapd_ubus_bss {
+ 	struct ubus_object obj;
+ 	struct avl_tree banned;
+@@ -48,7 +50,7 @@ void hostapd_ubus_add_vlan(struct hostapd_data *hapd, struct hostapd_vlan *vlan)
+ void hostapd_ubus_remove_vlan(struct hostapd_data *hapd, struct hostapd_vlan *vlan);
+ 
+ int hostapd_ubus_handle_event(struct hostapd_data *hapd, struct hostapd_ubus_request *req);
+-void hostapd_ubus_handle_link_measurement(struct hostapd_data *hapd, const u8 *data, size_t len);
++int hostapd_ubus_handle_link_measurement(struct hostapd_data *hapd, const u8 *data, size_t len);
+ void hostapd_ubus_notify(struct hostapd_data *hapd, const char *type, const u8 *mac);
+ void hostapd_ubus_notify_beacon_report(struct hostapd_data *hapd,
+ 				       const u8 *addr, u8 token, u8 rep_mode,
+@@ -108,8 +110,9 @@ static inline int hostapd_ubus_handle_event(struct hostapd_data *hapd, struct ho
+ 	return 0;
+ }
+ 
+-static inline void hostapd_ubus_handle_link_measurement(struct hostapd_data *hapd, const u8 *data, size_t len)
++static inline int hostapd_ubus_handle_link_measurement(struct hostapd_data *hapd, const u8 *data, size_t len)
+ {
++	return 0;
+ }
+ 
+ static inline void hostapd_ubus_notify(struct hostapd_data *hapd, const char *type, const u8 *mac)
+diff --git a/package/network/services/hostapd/src/src/ap/ucode.c b/package/network/services/hostapd/src/src/ap/ucode.c
+index 3867a07..7dee04d 100644
+--- a/package/network/services/hostapd/src/src/ap/ucode.c
++++ b/package/network/services/hostapd/src/src/ap/ucode.c
+@@ -502,7 +502,7 @@ uc_hostapd_iface_set_bss_order(uc_vm_t *vm, size_t nargs)
+ 		struct hostapd_data *bss;
+ 
+ 		bss = ucv_resource_data(ucv_array_get(bss_list, i), "hostapd.bss");
+-		if (bss->iface != iface)
++		if (!bss || bss->iface != iface)
+ 			goto free;
+ 
+ 		for (size_t k = 0; k < i; k++)
+@@ -832,13 +832,15 @@ int hostapd_ucode_sta_auth(struct hostapd_data *hapd, struct sta_info *sta)
+ 			size_t str_len;
+ 
+ 			cur_psk = ucv_array_get(cur, i);
++			if (ucv_type(cur_psk) != UC_STRING)
++				continue;
+ 			str = ucv_string_get(cur_psk);
+ 			str_len = strlen(str);
+-			if (!str || str_len < 8 || str_len > 64)
++			if (str_len < 8 || str_len > 64)
+ 				continue;
+ 
+ 			p = os_zalloc(sizeof(*p));
+-			if (len == 64) {
++			if (str_len == 64) {
+ 				if (hexstr2bin(str, p->psk, PMK_LEN) < 0) {
+ 					free(p);
+ 					continue;

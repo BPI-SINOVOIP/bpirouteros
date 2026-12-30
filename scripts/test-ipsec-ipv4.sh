@@ -1,5 +1,5 @@
 #!/bin/bash
-# KI-10: the boot helper restricts OpenWrt's stock IPsec forward rules to IPv4
+# The boot helper restricts OpenWrt's stock IPsec forward rules to IPv4
 # once per firewall configuration, leaves any changed rule alone, records the
 # migration in the firewall config only when every step succeeded, and never
 # commits someone else's pending firewall change. The fake uci keeps committed state as

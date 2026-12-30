@@ -1,0 +1,22 @@
+Record the start time of tracked connections.
+
+Per-device traffic accounting has to tell a connection from a later one
+that reuses its addresses and ports. The kernel's connection id is derived
+from the entry's memory address and is often the same for both, so the
+start time is the only attribute that separates them. OpenWrt's generic
+kernel configuration leaves NF_CONNTRACK_TIMESTAMP off.
+
+Recording stays off at run time (net.netfilter.nf_conntrack_timestamp=0)
+until something turns it on.
+
+diff --git a/target/linux/mediatek/filogic/config-6.12 b/target/linux/mediatek/filogic/config-6.12
+--- a/target/linux/mediatek/filogic/config-6.12
++++ b/target/linux/mediatek/filogic/config-6.12
+@@ -329,6 +329,7 @@
+ CONFIG_NET_SELFTESTS=y
+ CONFIG_NET_VENDOR_MEDIATEK=y
+ CONFIG_NET_XGRESS=y
++CONFIG_NF_CONNTRACK_TIMESTAMP=y
+ CONFIG_NLS=y
+ CONFIG_NO_HZ_COMMON=y
+ CONFIG_NO_HZ_IDLE=y

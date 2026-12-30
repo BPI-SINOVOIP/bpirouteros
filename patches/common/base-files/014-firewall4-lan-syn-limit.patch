@@ -1,0 +1,25 @@
+diff --git a/package/network/config/firewall4/patches/911-bpirouter-lan-syn-limit.patch b/package/network/config/firewall4/patches/911-bpirouter-lan-syn-limit.patch
+new file mode 100644
+--- /dev/null
++++ b/package/network/config/firewall4/patches/911-bpirouter-lan-syn-limit.patch
+@@ -0,0 +1,11 @@
++--- a/root/usr/share/firewall4/templates/ruleset.uc
+++++ b/root/usr/share/firewall4/templates/ruleset.uc
++@@ -214,5 +214,7 @@
++ 	chain syn_flood {
++-		limit rate {{ r.rate }}/{{ r.unit }}
+++{% for (let op in [ '==', '!=' ]): %}
+++		iifname {{ op }} "br-lan" limit rate {{ r.rate }}/{{ r.unit }}
++ 		{%- if (b): %} burst {{ b }} packets{% endif %} return comment "!fw4: Accept SYN packets below rate-limit"
+++{% endfor %}
++ 		drop comment "!fw4: Drop excess packets"
++ 	}
+diff --git a/package/network/config/firewall4/Makefile b/package/network/config/firewall4/Makefile
+--- a/package/network/config/firewall4/Makefile
++++ b/package/network/config/firewall4/Makefile
+@@ -7,4 +7,4 @@
+ PKG_NAME:=firewall4
+-PKG_RELEASE:=3
++PKG_RELEASE:=4
+ 
+ PKG_SOURCE_PROTO:=git

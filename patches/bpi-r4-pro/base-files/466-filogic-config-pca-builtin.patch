@@ -3,8 +3,7 @@ mediatek: filogic: build PCA953x GPIO + PCA954x i2c-mux into kernel (r4-pro)
 r4-pro's err/act system LEDs sit on a PCA9555 GPIO expander behind a PCA9545
 i2c-mux on i2c2. Build the expander + mux drivers into the kernel so the LED
 chain probes early; as modules the LEDs only come up after rootfs. The 10G WAN
-PHY (phy28) reset is a SoC GPIO pulsed in u-boot (z13), NOT on the PCA9555 -- an
-earlier comment claiming the PHY reset hung off the expander was wrong.
+PHY (phy28) reset is a SoC GPIO pulsed in u-boot (z13), NOT on the PCA9555.
 diff --git a/target/linux/mediatek/filogic/config-6.12 b/target/linux/mediatek/filogic/config-6.12
 index 1fae94f..2aecc44 100644
 --- a/target/linux/mediatek/filogic/config-6.12

@@ -13,9 +13,7 @@ The same selection publishes /chosen/bpirouter,booted-slot as an immutable
 boot-time fact. Linux OTA code compares it with the mutable environment and
 refuses all slot writes when either value is absent or they disagree.
 
-Identical change to bpi-r3 z03 (mt7986_rfb.c is the shared SoC board file);
-regenerated against the r3-mini tree so the hunk lands at the right line with
-no offset/fuzz.
+Identical change to bpi-r3 z03 (mt7986_rfb.c is the shared SoC board file).
 
 --- a/board/mediatek/mt7986/mt7986_rfb.c
 +++ b/board/mediatek/mt7986/mt7986_rfb.c

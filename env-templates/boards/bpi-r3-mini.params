@@ -15,4 +15,4 @@ BOOTLED_PWR=green:status                                  # u-boot LED label for
 BOOTLED_REC=blue:status                                   # u-boot LED label for recovery indicator
 BOOTCONF_EXTRA=                                           # no extra DT overlay (WiFi is integrated MT7986)
 GR_EN8811H='ubi read $loadaddr en8811h-fw && setenv fileaddr $loadaddr && run emmc_write_en8811h_fw'
-EMMC_WRITE_EN8811H_FW='mmc partconf 0 1 2 2 && mmc erase 0x0 0x120 && mmc write $fileaddr 0x0 0x120 ; mmc partconf 0 1 1 0'
+EMMC_WRITE_EN8811H_FW='if mmc partconf 0 1 2 2 && mmc erase 0x0 0x120 && mmc write $fileaddr 0x0 0x120 && setexpr verifyaddr $fileaddr + 0x4000000 && mmc read $verifyaddr 0x0 0x120 && cmp.b $fileaddr $verifyaddr 0x24000 ; then mmc partconf 0 1 1 0 ; else mmc partconf 0 1 1 0 ; false ; fi'

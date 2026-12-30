@@ -7,9 +7,7 @@
 # rootfs and hands it to check-as21xxx-rootfs.sh, so the same scenarios that
 # judge a shipped image also judge the patch before anything is built.
 #
-# The behavioral judgement deliberately lives in check-as21xxx-rootfs.sh alone:
-# that file is release-gate code, frozen and hashed with the manifest gate, and
-# must not depend on a sibling script that the frozen snapshot does not carry.
+# The behavioral judgement deliberately lives in check-as21xxx-rootfs.sh alone.
 set -eu
 
 BUILD_DIR=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Keep the formal image package set aligned with the implemented cellular
+# Keep the image package set aligned with the implemented cellular
 # protocols. The backend supports QMI and NCM; MBIM must not arrive through a
 # future dependency or a per-board override without an implementation change.
 set -euo pipefail
@@ -38,4 +38,4 @@ for token in -umbim -kmod-usb-net-cdc-mbim; do
 		|| fail "ImageBuilder mapping omitted removal token $token"
 done
 
-echo "PASS: six-board package configs retain QMI/NCM support and explicitly remove MBIM"
+echo "PASS: package configs retain QMI/NCM support and explicitly remove MBIM"

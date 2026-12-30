@@ -13,7 +13,7 @@ index 8297e6b..52ad422 100755
 +	# not restore that value, and later sessions can use the wrong profile.
 +	# Leave the provisioned APN unchanged when no explicit APN is supplied;
 +	# continue applying the requested PDP type independently.
-+	# Line 335 below already guards the same value this way.
++	# The connection setup below guards the same value this way.
 +	uqmi -s -d "$device" -t 1000 --modify-profile "3gpp,1" ${apn:+--apn "$apn"} --pdp-type "$profile_pdptype" > /dev/null 2>&1
  
  	if [ "$pdptype" = "ip" ]; then

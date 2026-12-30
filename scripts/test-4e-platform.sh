@@ -6,7 +6,7 @@ TMP=$(mktemp -d -t bpir-4e-platform-XXXXXX)
 trap 'rm -rf "$TMP"' EXIT
 TREE="$TMP/tree"
 mkdir -p "$TREE"
-git -C "$BUILD/openwrt" archive f0a60eee2fe051741c643ea6118718aae1ef17fb \
+git -C "$BUILD/openwrt" archive HEAD \
     target/linux/mediatek package/boot/uboot-mediatek/Makefile \
     package/boot/uboot-tools/uboot-envtools/files/mediatek_filogic \
     package/kernel/linux/modules/netdevices.mk | tar -x -C "$TREE"

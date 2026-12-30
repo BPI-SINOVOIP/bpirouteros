@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Ning <mimallaus@gmail.com>
 # build-full.sh — Full firmware build for BpiRouter
 # Usage: ./scripts/build-full.sh [--board <board>] [--jobs <n>]
-#   --board: bpi-r4 (default), bpi-r4-lite, bpi-r4-pro, bpi-r3, bpi-r3-mini, openwrt-one
+#   --board: bpi-r4 (default), bpi-r4-lite, bpi-r4-mini, bpi-r4-pro (8X), bpi-r4-pro-4e,
+#            bpi-r3, bpi-r3-mini, openwrt-one
 # Use when: kernel/U-Boot/feeds have changes
 # Time: 1-2 hours for first build, 10-30 minutes for incremental builds
 set -eo pipefail
@@ -90,11 +91,9 @@ source "$SCRIPT_DIR/boards.sh"
 bpir_select_release_boards "$PUBLIC_RELEASE"
 board_init "$BOARD"
 
-# A board whose identity is frozen but whose implementation is not cannot produce
-# this output. Refuse by name so the message points at the missing build prerequisites
-# instead of surfacing later as an absent config or an empty file contract.
+# Refuse a board without build support by name instead of failing later.
 [ "$BOARD_IMPLEMENTED" = yes ] || {
-    echo -e "${R}✗ board $BOARD has a frozen identity without build admission yet${N}" >&2
+    echo -e "${R}✗ board $BOARD is not supported by this release${N}" >&2
     echo -e "${R}  board configuration and provisioning support must be complete before building${N}" >&2
     exit 1
 }
@@ -118,10 +117,8 @@ bpir_acquire_openwrt_build_lock "$WORK_DIR" || {
 }
 
 # ── 0. Refuse to build unless the tree is prepared for THIS board ──
-# Deliberately fail-fast and never auto-prepare: this used to test only for the
-# directory's existence, which let `--board X` rebuild the previously prepared
-# board Y and still exit 0. Auto-preparing here would hide the same mistake
-# behind a long rebuild instead of surfacing it.
+# Fail fast and never auto-prepare: building a tree prepared for another board
+# would produce the wrong firmware, and preparing here would hide the mistake.
 "$SCRIPT_DIR/check-prepared.sh" "$BOARD"
 LOCKED_UI_MODE=$(sed -n 's/^ui_mode=//p' "$MARKER" | head -1)
 LOCKED_RELEASE_BOUND=$(sed -n 's/^release_bound=//p' "$MARKER" | head -1)
@@ -197,6 +194,7 @@ BPIR_FEEDS_DIR="$FEEDS_DIR" "$SCRIPT_DIR/test-offload-disabled.sh"
 if [ "$BOARD" = bpi-r4-pro ] || [ "$BOARD" = bpi-r4-pro-4e ]; then
     bash "$SCRIPT_DIR/test-mxl862xx-phy-discovery.sh"
 fi
+BPIR_FEEDS_DIR="$FEEDS_DIR" "$SCRIPT_DIR/test-wan-switch-dns.sh"
 BPIR_FEEDS_DIR="$FEEDS_DIR" "$SCRIPT_DIR/test-factory-reset-rootfs.sh"
 BPIR_FEEDS_DIR="$FEEDS_DIR" "$SCRIPT_DIR/test-rootfs-integrity.sh"
 BPIR_FEEDS_DIR="$FEEDS_DIR" "$SCRIPT_DIR/test-ipsec-ipv4.sh"
@@ -256,7 +254,7 @@ fi
 # ── 4b. Seed factory u-boot env into the SD install image (A/B, bpi-r4) ──
 # Generate a valid env image (mkenvimage) from the *patched* emmc defenv and
 # drop it at 25M of the SD image — inside the emmc_install region (19-27M) — so
-# it rides SD->NAND->eMMC and emmc_init (z04) writes it to the eMMC ubootenv.
+# it rides SD->NAND->eMMC and emmc_init writes it to the eMMC ubootenv.
 # Keeps env valid+factory from provisioning (no runtime saveenv / bad-CRC
 # window) and makes a re-flash always restore factory env.
 if [ "$AB_ENABLED" = "yes" ] && [ "$PROVISION_SRC" = "sd" ]; then
@@ -287,9 +285,7 @@ if [ "$AB_ENABLED" = "yes" ] && [ "$PROVISION_SRC" = "sd" ]; then
         gzip -f "$SDIMG"
         # OpenWrt emitted metadata before the factory environment was written.
         python3 "$SCRIPT_DIR/lib/refresh-sd-image-metadata.py" "$SDGZ" "$PROFILE"
-        # Name the image that was written: the previous message proved nothing
-        # about WHICH file got the env, which is how a wrong-file seed stayed
-        # invisible.
+        # Name the image that was written.
         ok "Factory env seeded into $(basename "$SDIMG") at ${ENV_SEED_OFFSET_MB}M ($(basename "$DEFENV"), $envsz bytes)"
     else
         # A/B board with no valid env seed => the image can't do A/B boot/rollback.

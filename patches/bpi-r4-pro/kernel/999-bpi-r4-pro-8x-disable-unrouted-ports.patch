@@ -1,12 +1,11 @@
 r4-pro: disable the internal-switch ports the board does not route.
 
 BPI-R4Pro-V10 exposes seven RJ45 jacks: 4x 2.5G from the MxL86252 (ETH1..ETH4),
-one 1G from the MT7988 internal switch (ETH5), and two RJ45+SFP combos. The DTS
-brought up in 990 enabled every internal-switch port anyway, so the kernel
-registered netdevs for ports with nothing behind them, and network.get_ports
-listed them as unconfigured physical ports -- a field tech would look for jacks
-that do not exist. BPI-R4Pro-V10-SCH-20250806, sheets CM17/CM18, defines
-the physical routing. The upstream MxL driver
+one 1G from the MT7988 internal switch (ETH5), and two RJ45+SFP combos. Patch
+990 enables every internal-switch port, so the kernel would register netdevs
+for ports with nothing behind them and users would look for jacks that do not
+exist. BPI-R4Pro-V10-SCH-20250806, sheets CM17/CM18, defines the physical
+routing. The upstream MxL driver
 DTS in 996 defines only the four routed firmware ports (1..4), so it needs no
 separate disabled spare-port node.
 

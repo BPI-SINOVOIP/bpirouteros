@@ -1,0 +1,38 @@
+diff --git a/package/utils/busybox/Makefile b/package/utils/busybox/Makefile
+index b7d24b7..bb7f196 100644
+--- a/package/utils/busybox/Makefile
++++ b/package/utils/busybox/Makefile
+@@ -6,7 +6,7 @@ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=busybox
+ PKG_VERSION:=1.37.0
+-PKG_RELEASE:=6
++PKG_RELEASE:=8
+ PKG_FLAGS:=essential
+ 
+ PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
+diff --git a/package/utils/busybox/patches/201-udhcpc_changed_ifindex.patch b/package/utils/busybox/patches/201-udhcpc_changed_ifindex.patch
+index 94745cf..274182e 100644
+--- a/package/utils/busybox/patches/201-udhcpc_changed_ifindex.patch
++++ b/package/utils/busybox/patches/201-udhcpc_changed_ifindex.patch
+@@ -1,6 +1,6 @@
+ --- a/networking/udhcp/dhcpc.c
+ +++ b/networking/udhcp/dhcpc.c
+-@@ -1374,6 +1374,12 @@ int udhcpc_main(int argc UNUSED_PARAM, c
++@@ -1379,6 +1379,12 @@ int udhcpc_main(int argc UNUSED_PARAM, c
+  		struct pollfd pfds[2];
+  		struct dhcp_packet packet;
+  
+diff --git a/package/utils/busybox/patches/530-nslookup-ensure-unique-transaction-IDs-for-the-DNS-queries.patch b/package/utils/busybox/patches/530-nslookup-ensure-unique-transaction-IDs-for-the-DNS-queries.patch
+index bbd7b27..62b0f0c 100644
+--- a/package/utils/busybox/patches/530-nslookup-ensure-unique-transaction-IDs-for-the-DNS-queries.patch
++++ b/package/utils/busybox/patches/530-nslookup-ensure-unique-transaction-IDs-for-the-DNS-queries.patch
+@@ -29,7 +29,7 @@ Forwarded: http://lists.busybox.net/pipermail/busybox/2022-October/089911.html
+ ---
+ --- a/networking/nslookup.c
+ +++ b/networking/nslookup.c
+-@@ -1370,6 +1370,10 @@ int nslookup_main(int argc UNUSED_PARAM,
++@@ -1373,6 +1373,10 @@ int nslookup_main(int argc UNUSED_PARAM,
+  		}
+  	}
+  

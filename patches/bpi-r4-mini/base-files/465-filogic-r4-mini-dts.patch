@@ -1,0 +1,274 @@
+filogic: add the device tree of the Banana Pi BPI-R4 Mini A
+
+MT7987A, 2 GB DDR4, 8 GB eMMC and 256 MiB SPI-NAND, no SD slot. LAN is an
+Airoha AN8811HB on GMAC0, WAN is the SoC's built-in 2.5G PHY on GMAC1.
+
+The pin use follows the R4-Lite, which has the same SoC. What differs is taken
+from the device tree of the system the board ships with and from the schematic
+BPI-R4mini-V11: the PHY at MDIO address 14
+with its reset on GPIO42, the status LED on GPIO13, reset on GPIO1 and the
+user button on GPIO0, the eMMC on an 8-bit bus, and GPIO2 enabling power to
+the M.2 B-key slot. The display and touch panel are not described.
+
+Both storage media are described at once, as on the R3-Mini: the eMMC holds
+the two firmware slots, the SPI-NAND is the recovery store.
+
+--- /dev/null
++++ b/target/linux/mediatek/dts/mt7987a-bananapi-bpi-r4-mini.dts
+@@ -0,0 +1,256 @@
++// SPDX-License-Identifier: (GPL-2.0 OR MIT)
++/*
++ * Banana Pi BPI-R4 Mini A (schematic BPI-R4mini-V11): MT7987A, 2 GB DDR4,
++ * 8 GB eMMC and 256 MiB SPI-NAND, no SD slot.
++ *
++ * LAN is an Airoha AN8811HB 2.5G PHY on GMAC0, WAN is the SoC's built-in
++ * 2.5G PHY on GMAC1. The pin use follows the R4-Lite (same SoC), and the
++ * values that differ are taken from the device tree of the system the board
++ * ships with.
++ */
++
++/dts-v1/;
++#include "mt7987a.dtsi"
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/leds/common.h>
++
++/ {
++	model = "Banana Pi BPI-R4 Mini A";
++	compatible = "bananapi,bpi-r4-mini",
++		     "mediatek,mt7987a", "mediatek,mt7987";
++
++	aliases {
++		/* U-Boot copies the saved ethaddr to the LAN GMAC through this */
++		ethernet0 = &gmac0;
++		i2c0 = &i2c0;
++		led-boot = &sys_led;
++		led-failsafe = &sys_led;
++		led-running = &sys_led;
++		led-upgrade = &sys_led;
++		serial0 = &uart0;
++	};
++
++	chosen {
++		bootargs = "console=ttyS0,115200n1 earlycon=uart8250,mmio32,0x11000000 \
++			    root=/dev/fit0 rootwait";
++		stdout-path = "serial0:115200n8";
++		rootdisk-emmc = <&emmc_rootfs>;
++		rootdisk-emmc-a = <&emmc_rootfs>;
++		rootdisk-emmc-b = <&emmc_rootfs_b>;
++		rootdisk-spim-nand = <&ubi_rootfs>;
++	};
++
++	gpio-keys {
++		compatible = "gpio-keys";
++
++		reset {
++			label = "reset";
++			linux,code = <KEY_RESTART>;
++			gpios = <&pio 1 GPIO_ACTIVE_LOW>;
++			debounce-interval = <10>;
++		};
++
++		wps {
++			label = "wps";
++			linux,code = <KEY_WPS_BUTTON>;
++			gpios = <&pio 0 GPIO_ACTIVE_LOW>;
++			debounce-interval = <10>;
++		};
++	};
++
++	gpio-leds {
++		compatible = "gpio-leds";
++
++		sys_led: sys-led {
++			color = <LED_COLOR_ID_BLUE>;
++			function = LED_FUNCTION_STATUS;
++			gpios = <&pio 13 GPIO_ACTIVE_HIGH>;
++			default-state = "on";
++		};
++	};
++
++	reg_3p3v: regulator-3p3v {
++		compatible = "regulator-fixed";
++		regulator-name = "fixed-3.3V";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-boot-on;
++		regulator-always-on;
++	};
++};
++
++&gmac0 {
++	phy-mode = "2500base-x";
++	phy-handle = <&lan_phy>;
++	status = "okay";
++};
++
++&gmac1 {
++	phy-mode = "internal";
++	phy-handle = <&wan_phy>;
++	status = "okay";
++};
++
++&i2c0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c0_pins>;
++	status = "okay";
++
++	eeprom@57 {
++		compatible = "atmel,24c02";
++		reg = <0x57>;
++		address-bits = <8>;
++		page-size = <8>;
++		size = <256>;
++	};
++};
++
++&mdio {
++	/* Airoha AN8811HB */
++	lan_phy: ethernet-phy@e {
++		compatible = "ethernet-phy-idc0ff.04a0";
++		reg = <14>;
++		reset-gpios = <&pio 42 GPIO_ACTIVE_LOW>;
++		reset-assert-us = <10000>;
++		reset-deassert-us = <10000>;
++		airoha,pnswap-rx;
++	};
++
++	/* built-in 2.5G Ethernet PHY */
++	wan_phy: ethernet-phy@f {
++		compatible = "ethernet-phy-ieee802.3-c45";
++		reg = <15>;
++		pinctrl-names = "i2p5gbe-led";
++		pinctrl-0 = <&i2p5gbe_led0_pins>;
++	};
++};
++
++&mmc0 {
++	pinctrl-names = "default", "state_uhs";
++	pinctrl-0 = <&mmc_pins_default>;
++	pinctrl-1 = <&mmc_pins_uhs>;
++	bus-width = <8>;
++	max-frequency = <48000000>;
++	cap-mmc-highspeed;
++	non-removable;
++	no-sd;
++	no-sdio;
++	vmmc-supply = <&reg_3p3v>;
++	vqmmc-supply = <&reg_3p3v>;
++	#address-cells = <1>;
++	#size-cells = <0>;
++	status = "okay";
++
++	card@0 {
++		compatible = "mmc-card";
++		reg = <0>;
++
++		partitions {
++			compatible = "gpt-partitions";
++
++			block-partition-env {
++				partname = "ubootenv";
++
++				nvmem-layout {
++					compatible = "u-boot,env-layout";
++				};
++			};
++
++			emmc_rootfs: block-partition-production {
++				partname = "production";
++			};
++
++			emmc_rootfs_b: block-partition-production_b {
++				partname = "production_b";
++			};
++		};
++	};
++};
++
++&pcie0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pcie0_pins>;
++	status = "okay";
++};
++
++&pcie1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pcie1_pins>;
++	status = "okay";
++
++	pcie@0,0 {
++		reg = <0x0000 0 0 0 0>;
++		#address-cells = <3>;
++		#size-cells = <2>;
++		ranges;
++
++		wifi@0,0 {
++			compatible = "mediatek,mt76";
++			reg = <0x0000 0 0 0 0>;
++		};
++	};
++};
++
++&pio {
++	/* power enable of the M.2 B-key slot */
++	keyb-pwren-hog {
++		gpio-hog;
++		gpios = <2 GPIO_ACTIVE_HIGH>;
++		output-high;
++	};
++};
++
++&spi2 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&spi2_flash_pins>;
++	#address-cells = <1>;
++	#size-cells = <0>;
++	status = "okay";
++
++	flash@0 {
++		compatible = "spi-nand";
++		reg = <0>;
++		spi-max-frequency = <52000000>;
++		spi-rx-bus-width = <4>;
++		spi-tx-bus-width = <4>;
++
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			partition@0 {
++				label = "bl2-nand";
++				reg = <0x0 0x200000>;
++				read-only;
++			};
++
++			partition@200000 {
++				label = "ubi";
++				reg = <0x200000 0xfe00000>;
++				compatible = "linux,ubi";
++
++				volumes {
++					ubi_rootfs: ubi-volume-fit {
++						volname = "fit";
++					};
++				};
++			};
++		};
++	};
++};
++
++&ssusb {
++	vusb33-supply = <&reg_3p3v>;
++	status = "okay";
++};
++
++&tphyu3port0 {
++	status = "okay";
++};
++
++&uart0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&uart0_pins>;
++	status = "okay";
++};

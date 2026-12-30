@@ -49,7 +49,7 @@ whole, which is licensed under [LICENSE](LICENSE).
 | `vueuc` | 0.4.65 | MIT | Web interface |
 | `vite` | 5.4.21 | MIT | Web interface (bundled runtime helpers) |
 | `@vitejs/plugin-vue` | 5.2.4 | MIT | Web interface (bundled runtime helpers) |
-| `Go standard library` | go1.27.4 | BSD-3-Clause | bpirouter-apid (statically linked) |
+| `Go standard library` | go1.27.5 | BSD-3-Clause | bpirouter-apid (statically linked) |
 | `github.com/golang-jwt/jwt/v5` | v5.2.2 | MIT | bpirouter-apid (statically linked) |
 | `github.com/tredoe/osutil/user/crypt` | v1.5.0 | BSD-2-Clause | bpirouter-apid (statically linked) |
 
@@ -1029,7 +1029,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Go standard library go1.27.4 (BSD-3-Clause)
+### Go standard library go1.27.5 (BSD-3-Clause)
 
 ```text
 Copyright 2009 The Go Authors.

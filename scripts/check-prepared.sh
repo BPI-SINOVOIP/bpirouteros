@@ -2,15 +2,12 @@
 # check-prepared.sh — Fail fast unless the OpenWrt tree is prepared for the
 # board about to be built.
 #
-# Why this exists. build-full.sh used to treat "the openwrt/ directory exists"
-# as "this board is ready", so running it with --board X against a tree last
-# prepared for board Y silently rebuilt Y: it printed "Board: X", ran a full
-# `make world`, exited 0, and then assembled an X flashkit out of whatever stale
-# X artifacts happened to be lying in bin/. A wrong-board firmware that reports
-# success is a release-gate defect, so the check is fail-fast and never
-# auto-repairs — repairing would hide the same mistake behind a long rebuild.
+# Building with --board X against a tree prepared for board Y would silently
+# rebuild Y and assemble an X flashkit from stale artifacts. The check is
+# fail-fast and never auto-repairs, which would hide the mistake behind a long
+# rebuild.
 #
-# Two independent conditions, because either alone can pass on a broken tree:
+# Three independent conditions, because each alone can pass on a broken tree:
 #
 #   1. The prepare marker names this board. prepare.sh does more than write a
 #      .config: it resets the tracked source and injects BOARD-LEVEL kernel /

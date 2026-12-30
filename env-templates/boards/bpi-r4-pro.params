@@ -6,13 +6,14 @@ DTBBASE=mt7988a-bananapi-bpi-r4-pro-8x                      # config-/overlay ba
 IMGPREFIX=openwrt-mediatek-filogic-bananapi_bpi-r4-pro-8x   # bootfile prefix (underscore form)
 DEFENV_BASE=bananapi_bpi-r4-pro-8x                          # defenvs/<DEFENV_BASE>_<medium>_env
 MEDIA="emmc sdmmc snand"                                    # media this board generates
-BOOTLED_PWR=act                                    # u-boot LED label (PCA9555 LED not wired yet; non-fatal)
+BOOTLED_PWR=act                                    # u-boot LED label (non-fatal warning if absent)
 BOOTLED_REC=err                                     # u-boot LED label (non-fatal warning if absent)
 BOOTCONF_EXTRA=                                             # no extra DT overlay
 # err/act system LEDs (pca9555). Writing flash = both on; fault = err on.
 LED_WRITING='led act on ; led err on ; '   # prepend: lit while writing NAND/eMMC
 PROV_DONE=' ; if test $? = 0 ; then led act off ; led err off ; else led act off ; led err on ; fi'  # success: both off; fail: err red
 LED_FAULT='led err on ; '                  # prepend: A/B fallback fault -> err
+GR_FAILED='led act off ; led err on ; '   # golden restore failed: the failed-install LED state
 # Combo media: each combo's SFP overlay is appended to the copper base config.
 # Read only this medium's environment. Derived values are recomputed before
 # each bootm; never saveenv or rewrite the user's selectors during boot.

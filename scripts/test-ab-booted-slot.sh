@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Verify every supported board publishes the same immutable boot-time slot fact
+# Verify the listed boards publish the same immutable boot-time slot fact
 # from the hook that selects its A/B rootdisk. This is a source/patch contract;
-# formal-image and live-DT evidence remain separate six-board release gates.
+# it does not inspect a built image.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -112,4 +112,4 @@ if check_patch "$mutant" "$first_case" "$first_media" 2>/dev/null; then
   exit 1
 fi
 
-echo "PASS: six-board booted-slot patch contract"
+echo "PASS: booted-slot patch contract"

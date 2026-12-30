@@ -7,7 +7,7 @@ R3 button nodes (mt7986a-bpi-r3-sd.dts, #included by -emmc.dts) set only
 label + gpios, no linux,code -> probe fails, so `button reset` (used by the
 A/B bootcmd to trigger golden_restore) reports not-found (err -22; the reset
 key also shows -16 on a second try, the first failed probe leaves pio9
-claimed) and L4 recovery can never fire. R4 / r4-lite button nodes carry
+claimed) and golden recovery can never fire. R4 / r4-lite button nodes carry
 linux,code and work. Add it (reset = KEY_RESTART on physical reset pio9,
 wps = KEY_WPS_BUTTON on pio10). DTS-only; mt7986 pinctrl/gpio driver is fine.
 

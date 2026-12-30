@@ -34,15 +34,15 @@ group related patches rather than repeat every board's equivalent file.
 Board U-Boot directories:
 [R3](patches/bpi-r3/uboot/), [R3-Mini](patches/bpi-r3-mini/uboot/),
 [R4](patches/bpi-r4/uboot/), [R4-Lite](patches/bpi-r4-lite/uboot/),
-[8X](patches/bpi-r4-pro/uboot/), [4E](patches/bpi-r4-pro-4e/uboot/) and
-[OpenWrt One](patches/openwrt-one/uboot/).
+[8X](patches/bpi-r4-pro/uboot/), [4E](patches/bpi-r4-pro-4e/uboot/),
+[R4-Mini A](patches/bpi-r4-mini/uboot/) and [OpenWrt One](patches/openwrt-one/uboot/).
 
 | Patch group | Boards | Purpose | Source |
 |---|---|---|---|
-| Board U-Boot `z01-*` | All seven | Configure product autoboot behavior. | Local |
-| Board U-Boot `z02-*` | All seven | Enable persistent boot-attempt counting used by slot selection and recovery. | Local |
-| Board U-Boot `z03-*` | All seven | Select the active firmware slot's root disk in the device tree. | Local |
-| Board U-Boot `z06-*` | All seven; media vary | Supply default boot environments for installation, A/B slots and recovery. The maintained inputs are in [env-templates](env-templates/). | Local |
+| Board U-Boot `z01-*` | All except R4-Mini A | Configure product autoboot behavior. | Local |
+| Board U-Boot `z02-*` | All except R4-Mini A | Enable persistent boot-attempt counting used by slot selection and recovery. | Local |
+| Board U-Boot `z03-*` | All eight | Select the active firmware slot's root disk in the device tree. | Local |
+| Board U-Boot `z06-*` | All except R4-Mini A; media vary | Supply default boot environments for installation, A/B slots and recovery. The maintained inputs are in [env-templates](env-templates/). | Local |
 | [R3 `z04-*`](patches/bpi-r3/uboot/) | R3 | Add recovery-button handling during boot. | Local |
 | [R4-Lite `z05-*`, `z07-*`](patches/bpi-r4-lite/uboot/) | R4-Lite | Initialize its system LED and stabilize provisioning writes by using 48 MHz eMMC high-speed mode instead of HS200/HS400. | Local |
 | [R3-Mini `z08-*`](patches/bpi-r3-mini/uboot/) | R3-Mini | Keep the NAND provisioning environment independent of saved user environment. | Local |
@@ -131,12 +131,36 @@ See the [MxL origin note](patches/bpi-r4-pro/MXL862XX-UPSTREAM.md) for provenanc
 
 | Patch group | Boards | Purpose | Source |
 |---|---|---|---|
-| [Common packages `005-*`](patches/common/packages/) | All seven | On OpenWrt, always use the Multi-WAN-compatible policy-routing position, even while Multi-WAN is stopped, and leave Tailscale's own transport packets to the Multi-WAN WAN policy. | Local |
-| [Common packages `006-*`](patches/common/packages/) | All seven | Make an explicitly empty exit-node setting clear every exit-node selection form. | Local |
-| [Common packages `007-*`](patches/common/packages/) | All seven | Replace the package's init script with a service that starts Tailscale only after the product's remote-networking check passes, including on respawn. | Local |
-| [Common packages `008-*`](patches/common/packages/) | All seven | Install Tailscale's licence notices, module constraints and linked module versions under `/usr/share/tailscale/`. | Local |
-| [Common packages `009-*`](patches/common/packages/) | All seven | Report the local key-expiry decision for the router's own node. | Local |
-| [Common packages `010-*`](patches/common/packages/) | All seven | Build without the peer API server, Wake-on-LAN and exit-node advertisement. | Local |
+| [Common packages `005-*`](patches/common/packages/) | All eight | On OpenWrt, always use the Multi-WAN-compatible policy-routing position, even while Multi-WAN is stopped, and leave Tailscale's own transport packets to the Multi-WAN WAN policy. | Local |
+| [Common packages `006-*`](patches/common/packages/) | All eight | Make an explicitly empty exit-node setting clear every exit-node selection form. | Local |
+| [Common packages `007-*`](patches/common/packages/) | All eight | Replace the package's init script with a service that starts Tailscale only after the product's remote-networking check passes, including on respawn. | Local |
+| [Common packages `008-*`](patches/common/packages/) | All eight | Install Tailscale's licence notices, module constraints and linked module versions under `/usr/share/tailscale/`. | Local |
+| [Common packages `009-*`](patches/common/packages/) | All eight | Report the local key-expiry decision for the router's own node. | Local |
+| [Common packages `010-*`](patches/common/packages/) | All eight | Build without the peer API server, Wake-on-LAN and exit-node advertisement. | Local |
+
+### BPI-R4-Mini A
+
+| Patch group | Purpose | Source |
+|---|---|---|
+| [U-Boot `471-*`](patches/bpi-r4-mini/uboot/) | Add the eMMC and SPI-NAND builds, including autoboot, boot-attempt counting and the default environments. | Local, derived from OpenWrt's R4-Lite files; MediaTek notices retained |
+| [U-Boot `z12-*`, `z13-*`](patches/bpi-r4-mini/uboot/) | Run the two PCIe lanes as two ports, and create the base MAC address without an Ethernet driver. | Local |
+| [Base-files `465-*`, `466-*`, `470-*`](patches/bpi-r4-mini/base-files/) | Add the device tree, the images and the network and MAC address defaults. | Local |
+| [Kernel `995-*`, `996-*`](patches/bpi-r4-mini/kernel/) | Add the vendor driver for the AN8811HB 2.5G PHY on the LAN port, and avoid unused-function warnings. | `995`: Airoha; `996`: Local |
+
+### Changes in v1.7.0
+
+| Patch group | Purpose | Source |
+|---|---|---|
+| [Common base-files `009-*`, `010-*`](patches/common/base-files/) | dnsmasq: keep local aliases out of the answer cache and load the block lists. | Local |
+| [Common base-files `011-*` through `013-*`](patches/common/base-files/), [luci `001-*`](patches/common/luci/) | Limit SSH to the LAN, block SSH and LuCI logins until setup is complete, and slow down repeated failed logins. | Local |
+| [Common base-files `014-*`](patches/common/base-files/) | firewall4: count new connections from the LAN separately in the SYN flood limit. | Local |
+| [Common base-files `015-*` through `026-*`](patches/common/base-files/) | Security and maintenance updates for BusyBox, dnsmasq, Dropbear, Mbed TLS, procd, ustream-ssl, hostapd, odhcpd, OpenSSL, libiwinfo, uhttpd and the CA certificates. | Upstream, see LICENSING |
+| [Common base-files `027-*`, `028-*`](patches/common/base-files/) | ucode: close source files after compilation. libubox: fix a use after free when an interval timer is cancelled. | Upstream |
+| [Common base-files `029-*`](patches/common/base-files/) | hostapd: cancel the scan timeout of a removed network. | Local |
+| [Common kernel `993-*`](patches/common/kernel/) | Disable EEE on the MT7987 built-in 2.5G PHY. | Local |
+| [Common openwrt `009-*`, `010-*`](patches/common/openwrt/) | Build the CPU frequency cooling device, and record the start time of tracked connections. | Local |
+| [Common openwrt `011-*`, `012-*`](patches/common/openwrt/) | mt76: update the transmit rate on MT7990, and fix a stalled handshake when a client changes networks on MT7915-family chips. | `011`: Local; `012`: Upstream |
+| [Common packages `000-*`, `011-*`, `015-*`, `016-*`](patches/common/packages/) | Update Tailscale to 1.106.5, Go to 1.27.5, nginx to 1.30.9 and OpenVPN to 2.7.10. | Local, following upstream releases; see LICENSING |
 
 ### Maintenance changes in v1.6.1
 
@@ -144,7 +168,6 @@ See the [MxL origin note](patches/bpi-r4-pro/MXL862XX-UPSTREAM.md) for provenanc
 |---|---|---|
 | [Common kernel `988-*`](patches/common/kernel/) | Defer freeing IPv4 connection options until concurrent readers finish. | Upstream Linux |
 | [Common openwrt `008-*`](patches/common/openwrt/) | Apply bridge-port isolation to managed Guest and IoT access points with client isolation enabled. | Local |
-| [Common packages `000-*` and `011-*`](patches/common/packages/) | Keep Tailscale at 1.98.3 and update the Go 1.26 package to 1.26.11. | Local |
 | [Common packages `012-*` through `014-*`](patches/common/packages/) | Use HTTPS for DDNS providers, correct Cloudflare zone lookup and check update responses before recording success. | Local |
 
 The public patches are only part of the complete firmware. The proprietary

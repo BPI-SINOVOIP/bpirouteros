@@ -67,8 +67,8 @@ assert_reset() {
 		fail "reset config is not mode 0600: $(basename "$fixture")"
 }
 
-# The exact bytes sqm-scripts 1.7.2 installs, as measured on a v1.5 release
-# image.  This is the state that took QoS down before the takeover existed.
+# The exact bytes sqm-scripts 1.7.2 installs.  The product cannot serve this
+# state, so first boot has to reset it.
 cat >"$TEST_ROOT/stock" <<'EOF'
 
 config queue 'eth1'
@@ -242,7 +242,7 @@ if run_script 2>/dev/null; then
 	fail "missing config was accepted"
 fi
 
-# Packaging and board-selection checks bind the source test to every rootfs.
+# Packaging and board-selection checks bind the source test to the images.
 grep -Fq '12-bpirouter-sqm-canonical $(1)/etc/uci-defaults/' "$BASE_MAKEFILE" || \
 	fail "bpirouter-base does not install the sqm canonicalizer"
 grep -Fq 'bpirouter-sqm-strict.awk $(1)/usr/libexec/' "$BASE_MAKEFILE" || \
@@ -262,4 +262,4 @@ for gate in "$BUILD_DIR/scripts/build-full.sh"; do
 		fail "$(basename "$gate") does not run the sqm build gate"
 done
 
-echo "PASS: sqm product-state takeover, zero-write idempotence, exclusive ownership, and six-board payload contract ($stock_mutation_count stock + $active_mutation_count active field mutations)"
+echo "PASS: sqm product-state takeover, zero-write idempotence, exclusive ownership, and payload contract ($stock_mutation_count stock + $active_mutation_count active field mutations)"

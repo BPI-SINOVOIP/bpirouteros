@@ -47,8 +47,8 @@ func TestBpiRouterProductRules(t *testing.T) {
 				}
 				lr := r.(*linuxRouter)
 				lr.nfr = NewFakeOS(t).nfr
-				if lr.ipPolicyPrefBase != 1300 || !lr.ipRuleAvailable || !lr.v6Available {
-					t.Fatalf("unexpected platform setup: base=%d rules=%v ipv6=%v", lr.ipPolicyPrefBase, lr.ipRuleAvailable, lr.v6Available)
+				if lr.ipPolicyPrefBase != 1300 || !lr.ipRuleAvailable || !lr.getV6Available() {
+					t.Fatalf("unexpected platform setup: base=%d rules=%v ipv6=%v", lr.ipPolicyPrefBase, lr.ipRuleAvailable, lr.getV6Available())
 				}
 				return lr
 			}

@@ -1,0 +1,57 @@
+diff --git a/package/network/utils/iwinfo/Makefile b/package/network/utils/iwinfo/Makefile
+index a809d4c..41a2c32 100644
+--- a/package/network/utils/iwinfo/Makefile
++++ b/package/network/utils/iwinfo/Makefile
+@@ -11,9 +11,9 @@ PKG_RELEASE:=1
+ 
+ PKG_SOURCE_PROTO:=git
+ PKG_SOURCE_URL=$(PROJECT_GIT)/project/iwinfo.git
+-PKG_SOURCE_DATE:=2026-05-26
+-PKG_SOURCE_VERSION:=66bdd1a071895d91babc9b9228bb84626bbce226
+-PKG_MIRROR_HASH:=e58dab2e33c52b0c217134e81b3ba5376b7a3b57dc1885edf62826573d9f6292
++PKG_SOURCE_DATE:=2026-12-16
++PKG_SOURCE_VERSION:=fddb86425d7ac61b7366a43236647ab7756768cc
++PKG_MIRROR_HASH:=9ceaf9c84fe8fe7baae2ec0e751f9d6bc94e0f3520faae80e2ade1da13bceae9
+ PKG_MAINTAINER:=Jo-Philipp Wich <jo@mein.io>
+ PKG_LICENSE:=GPL-2.0
+ 
+diff --git a/package/network/utils/iwinfo/patches/100-multi_radio.patch b/package/network/utils/iwinfo/patches/100-multi_radio.patch
+index 3ad3b4f..9838813 100644
+--- a/package/network/utils/iwinfo/patches/100-multi_radio.patch
++++ b/package/network/utils/iwinfo/patches/100-multi_radio.patch
+@@ -1396,7 +1396,7 @@
+  #endif /* __LINUX_NL80211_H */
+ --- a/iwinfo_nl80211.c
+ +++ b/iwinfo_nl80211.c
+-@@ -37,6 +37,11 @@
++@@ -38,6 +38,11 @@
+  
+  static struct nl80211_state *nls = NULL;
+  
+@@ -1408,7 +1408,7 @@
+  static void nl80211_close(void)
+  {
+  	if (nls)
+-@@ -862,7 +867,7 @@ static char * nl80211_phy2ifname(const c
++@@ -864,7 +869,7 @@ static char * nl80211_phy2ifname(const c
+  
+  static int nl80211_get_mode_cb(struct nl_msg *msg, void *arg)
+  {
+@@ -1417,7 +1417,7 @@
+  	struct nlattr **tb = nl80211_parse(msg);
+  	const int ifmodes[NL80211_IFTYPE_MAX + 1] = {
+  		IWINFO_OPMODE_UNKNOWN,		/* unspecified */
+-@@ -878,37 +883,57 @@ static int nl80211_get_mode_cb(struct nl
++@@ -880,37 +885,57 @@ static int nl80211_get_mode_cb(struct nl
+  	};
+  
+  	if (tb[NL80211_ATTR_IFTYPE])
+@@ -1484,7 +1484,7 @@
+  		return 0;
+  
+  	phy = nl80211_ifname2phy(ifname);
+-@@ -916,7 +941,10 @@ static int __nl80211_hostapd_query(const
++@@ -918,7 +943,10 @@ static int __nl80211_hostapd_query(const
+  	if (!phy)
+  		return 0;
+  

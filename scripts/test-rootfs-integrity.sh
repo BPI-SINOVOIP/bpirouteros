@@ -1,12 +1,9 @@
 #!/bin/bash
 # Anti-mutation suite for check-rootfs-integrity.sh.
 #
-# The gate's whole reason to exist is one historical defect: shipped images had
-# no `stat`, so the two ownership predicates in the D21 shell fence were
-# constant-false and every board refused to start networking at boot once it
-# had written a multi-WAN config. A gate that cannot reproduce that verdict is
-# decoration, so the central case here restores the exact deleted file from git
-# history and requires the gate to reject the rootfs because of it.
+# The central case: a boot script that calls a command missing from the image
+# must be rejected. An ownership check built on an absent `stat` is constant-false
+# and would stop the board from starting its network.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -29,6 +26,8 @@ build_rootfs() {
 	rm -rf "$ROOT"
 	mkdir -p "$ROOT"/{bin,sbin,usr/bin,usr/sbin,etc/config,etc/init.d,etc/rc.d,etc/uci-defaults,etc/modules.d,usr/libexec,lib/bpirouter,lib/modules/6.12-test,usr/share/nftables.d/ruleset-pre}
 	: >"$ROOT/etc/config/bpirouter"
+	mkdir -p "$ROOT/lib/upgrade"
+	printf '%s\n' 'CONFFILES="$CONF_BACKUP.conffiles"' 'sysupgrade_init_conffiles="$sysupgrade_init_conffiles bpirouter_ota_exclude_traffic"' >"$ROOT/lib/upgrade/zz-bpirouter-traffic.sh"
 	: >"$ROOT/etc/config/tailscale"
 	mkdir -p "$ROOT/usr/share/tailscale"
 	for notice in LICENSE tailscale.md go.mod go.sum modules.txt; do
@@ -76,7 +75,15 @@ stop() { return 0; }
 SH
 	chmod +x "$ROOT/etc/init.d/bpirouter-vpn-prepare"
 	ln -sf ../init.d/bpirouter-vpn-prepare "$ROOT/etc/rc.d/S18bpirouter-vpn-prepare"
-	printf '#!/bin/sh\n# prepare-vpn-firewall\nexit 0\n' >"$ROOT/usr/bin/bpirouter-apid"
+	for service in dropbear uhttpd; do
+		printf 'start_service() {\n	/usr/bin/bpirouter-apid --admin-ready || return 0\n}\n' >"$ROOT/etc/init.d/$service"
+	done
+	echo 'DirectInterface=lan' >>"$ROOT/etc/init.d/dropbear"
+	mkdir -p "$ROOT/usr/share/ucode/luci"
+	echo '--local-login' >"$ROOT/usr/share/ucode/luci/dispatcher.uc"
+	echo '--local-login' >"$ROOT/usr/sbin/dropbear"
+	echo 'HTTP_X_REAL_IP' >"$ROOT/usr/sbin/uhttpd"
+	printf '#!/bin/sh\n# prepare-vpn-firewall ota-config-device restore-traffic admin-ready local-login\nexit 0\n' >"$ROOT/usr/bin/bpirouter-apid"
 	chmod +x "$ROOT/usr/bin/bpirouter-apid"
 	cat >"$ROOT/etc/init.d/bpirouter-ota-restore" <<'SH'
 #!/bin/sh /etc/rc.common
@@ -89,7 +96,7 @@ start() { return 0; }
 stop() { return 0; }
 SH
 	chmod +x "$ROOT/etc/init.d/bpirouter-ota-restore"
-	printf '#!/bin/sh\nexit 0\n' >"$ROOT/usr/libexec/bpirouter-ota-restore"
+	printf '#!/bin/sh\n"$apid" --ota-config-device\n"$apid" --restore-traffic\nexit 0\n' >"$ROOT/usr/libexec/bpirouter-ota-restore"
 	chmod +x "$ROOT/usr/libexec/bpirouter-ota-restore"
 	cat >"$ROOT/etc/init.d/bpirouter-cfg-recovery" <<'SH'
 #!/bin/sh /etc/rc.common
@@ -119,6 +126,8 @@ SH
 	printf '#!/bin/sh\nexit 0\n' >"$ROOT/usr/libexec/bpirouter-ipsec-ipv4"
 	chmod +x "$ROOT/usr/libexec/bpirouter-ipsec-ipv4"
 	ln -sf ../init.d/bpirouter-ipsec-ipv4 "$ROOT/etc/rc.d/S12bpirouter-ipsec-ipv4"
+	mkdir -p "$ROOT/etc/hotplug.d/iface"
+	echo : >"$ROOT/etc/hotplug.d/iface/17-bpirouter-dns"
 	ln -sf ../init.d/boot "$ROOT/etc/rc.d/S10boot"
 	ln -sf ../init.d/bpirouter-ota-restore "$ROOT/etc/rc.d/S10bpirouter-ota-restore"
 	ln -sf ../init.d/firewall "$ROOT/etc/rc.d/S19firewall"
@@ -209,7 +218,7 @@ build_rootfs
 mkdir -p "$ROOT/usr/share/bpirouter/acceptance/lib"
 printf '#!/bin/sh\nexit 0\n' >"$ROOT/usr/share/bpirouter/acceptance/lib/acceptance-common.sh"
 must_refuse "the gate accepted a rootfs that still carries the acceptance tools"
-grep -Fq "rootfs carries formal acceptance tools" "$WORK/out" ||
+grep -Fq "rootfs carries on-device test tools" "$WORK/out" ||
 	{ cat "$WORK/out" >&2; fail "the gate rejected packaged acceptance tools for the wrong reason"; }
 
 build_rootfs
@@ -218,31 +227,15 @@ must_refuse "the gate accepted a malformed acceptance bundle option"
 grep -Fq "usage:" "$WORK/out" ||
 	{ cat "$WORK/out" >&2; fail "the gate rejected the malformed option for the wrong reason"; }
 
-# ── The historical defect, verbatim ─────────────────────────────────────────
-# Restore the deleted fence from git history rather than a hand-written
-# imitation: the point is that this exact shipped file is caught.
+# ── A command missing from the image ────────────────────────────────────────
 build_rootfs
-DELETED=net/bpirouter-base/files/lib/bpirouter/d21-preflight.sh
-FEEDS_DIR=${BPIR_FEEDS_DIR:-$BUILD_DIR/feeds/bpirouter}
-if git -C "$FEEDS_DIR" rev-parse --verify HEAD >/dev/null 2>&1 &&
-	git -C "$FEEDS_DIR" show "HEAD:$DELETED" >"$ROOT/lib/bpirouter/bpirouter-d21-preflight.sh" 2>/dev/null &&
-	[ -s "$ROOT/lib/bpirouter/bpirouter-d21-preflight.sh" ]; then
-	chmod +x "$ROOT/lib/bpirouter/bpirouter-d21-preflight.sh"
-	must_refuse "the gate accepted the shipped fence whose 'stat' the rootfs never provided"
-	grep -Fq "invokes 'stat'" "$WORK/out" ||
-		{ cat "$WORK/out" >&2; fail "the gate rejected the shipped fence but not because of the missing 'stat'"; }
-	echo "  historical defect reproduced from git history and caught"
-else
-	# After the deletion commit lands this file is no longer at HEAD. Keep the
-	# assertion alive with the same predicate the original used.
-	printf '#!/bin/sh\nowned() { [ "$(stat -c %%u "$1")" = 0 ]; }\nowned /etc\n' \
-		>"$ROOT/lib/bpirouter/bpirouter-d21-preflight.sh"
-	chmod +x "$ROOT/lib/bpirouter/bpirouter-d21-preflight.sh"
-	must_refuse "the gate accepted a product script calling 'stat', which no image provides"
-	grep -Fq "invokes 'stat'" "$WORK/out" ||
-		{ cat "$WORK/out" >&2; fail "the gate rejected the script but not because of the missing 'stat'"; }
-	echo "  historical defect reproduced from its predicate and caught"
-fi
+printf '#!/bin/sh\nowned() { [ "$(stat -c %%u "$1")" = 0 ]; }\nowned /etc\n' \
+	>"$ROOT/lib/bpirouter/bpirouter-boot-fence.sh"
+chmod +x "$ROOT/lib/bpirouter/bpirouter-boot-fence.sh"
+must_refuse "the gate accepted a product script calling 'stat', which no image provides"
+grep -Fq "invokes 'stat'" "$WORK/out" ||
+	{ cat "$WORK/out" >&2; fail "the gate rejected the script but not because of the missing 'stat'"; }
+echo "  missing stat dependency caught"
 
 # The gate keys on the dependency, not on a file name or a blocklist: the same
 # script passes once the rootfs actually provides the command.
@@ -253,15 +246,15 @@ must_refuse "the gate accepted a product script calling a command the rootfs lac
 : >"$ROOT/usr/bin/stat"; chmod +x "$ROOT/usr/bin/stat"
 must_pass "the gate still rejected after the rootfs provided 'stat'"
 
-# Formal acceptance runners run on this rootfs although they are delivered
-# beside it and their names do not carry the bpirouter prefix. A supplied
-# bundle stays in the scan so the exact missing-stat defect cannot return.
+# On-device test tools run on this rootfs although they are delivered beside it
+# and their names do not carry the bpirouter prefix. A supplied bundle is
+# scanned too.
 build_rootfs
 printf '#!/bin/sh\nstat -Lc %%d:%%i /usr/bin/bpirouter-apid\n' \
 	>"$BUNDLE/lib/acceptance-common.sh"
 chmod +x "$BUNDLE/lib/acceptance-common.sh"
 GATE_EXTRA=(--acceptance-tools "$BUNDLE")
-must_refuse "the gate ignored a missing command used by a formal acceptance runner"
+must_refuse "the gate ignored a missing command used by an on-device test tool"
 grep -Fq "acceptance-common.sh invokes 'stat'" "$WORK/out" ||
 	{ cat "$WORK/out" >&2; fail "the gate rejected the acceptance runner for the wrong reason"; }
 
@@ -269,7 +262,7 @@ build_rootfs
 mv "$BUNDLE/lib" "$BUNDLE/lib.real"
 ln -s lib.real "$BUNDLE/lib"
 GATE_EXTRA=(--acceptance-tools "$BUNDLE")
-must_refuse "the gate accepted a redirected formal acceptance library directory"
+must_refuse "the gate accepted a redirected test tool library directory"
 grep -Fq "acceptance tool library directory is absent or redirected" "$WORK/out" ||
 	{ cat "$WORK/out" >&2; fail "the gate rejected the redirected acceptance library for the wrong reason"; }
 
@@ -305,8 +298,7 @@ grep -Fq "cannot sort the product shell inventory" "$WORK/out" ||
 # The same question asked of the ROOTFS, not of the build host. An assembled
 # image really does contain absolute links (usr/sbin/ipset-translate ->
 # /usr/sbin/ipset); following one lands on the host, where coreutils provides
-# every command the device is missing -- which is the precise confusion that
-# let the missing 'stat' ship in the first place.
+# every command the device is missing.
 build_rootfs
 printf '#!/bin/sh\nstat -c %%u /etc\n' >"$ROOT/usr/libexec/bpirouter-needs-stat"
 chmod +x "$ROOT/usr/libexec/bpirouter-needs-stat"
@@ -358,13 +350,59 @@ must_pass "the gate fired on builtins, keywords, assignments or a locally define
 
 # ── The other half: an ungated rc.common ────────────────────────────────────
 build_rootfs
-printf '#!/bin/sh\nbpir_d21_preflight "$svc" start 1 || exit 1\n' >"$ROOT/etc/rc.common"
+printf '#!/bin/sh\nbpir_service_preflight "$svc" start 1 || exit 1\n' >"$ROOT/etc/rc.common"
 must_refuse "the gate accepted an rc.common that can refuse a service start"
 
 # ── Boot order still guarded ────────────────────────────────────────────────
 build_rootfs
 rm -f "$ROOT/etc/config/bpirouter"
 must_refuse "the gate accepted a rootfs whose first firewall reload cannot read product settings"
+
+build_rootfs
+rm -f "$ROOT/lib/upgrade/zz-bpirouter-traffic.sh"
+must_refuse "the gate accepted a rootfs without the OTA history exclusion"
+
+build_rootfs
+sed -i '/sysupgrade_init_conffiles/d' "$ROOT/lib/upgrade/zz-bpirouter-traffic.sh"
+must_refuse "the gate accepted an unregistered history exclusion"
+
+build_rootfs
+sed -i '/^CONFFILES=/d' "$ROOT/lib/upgrade/zz-bpirouter-traffic.sh"
+must_refuse "the gate accepted a shared OTA backup list"
+
+build_rootfs
+sed -i '/--ota-config-device/d' "$ROOT/usr/libexec/bpirouter-ota-restore"
+must_refuse "the gate accepted restore without verified device selection"
+
+build_rootfs
+sed -i 's/ota-config-device//' "$ROOT/usr/bin/bpirouter-apid"
+must_refuse "the gate accepted an apid without OTA device selection"
+
+build_rootfs
+sed -i '/--restore-traffic/d' "$ROOT/usr/libexec/bpirouter-ota-restore"
+must_refuse "the gate accepted an OTA restore without traffic import"
+
+build_rootfs
+sed -i 's/restore-traffic//' "$ROOT/usr/bin/bpirouter-apid"
+must_refuse "the gate accepted an apid without traffic import"
+
+for service in dropbear uhttpd; do
+	build_rootfs
+	sed -i '/--admin-ready/d' "$ROOT/etc/init.d/$service"
+	must_refuse "the gate accepted $service without its setup gate"
+done
+build_rootfs
+sed -i '/DirectInterface=lan/d' "$ROOT/etc/init.d/dropbear"
+must_refuse "the gate accepted Dropbear without main LAN binding"
+
+for component in usr/bin/bpirouter-apid usr/sbin/dropbear usr/share/ucode/luci/dispatcher.uc; do
+	build_rootfs
+	sed -i 's/local-login//' "$ROOT/$component"
+	must_refuse "the gate accepted $component without login throttling"
+done
+build_rootfs
+: >"$ROOT/usr/sbin/uhttpd"
+must_refuse "the gate accepted uhttpd without the LuCI login source"
 
 build_rootfs
 rm -f "$ROOT/usr/libexec/bpirouter-ota-restore"
@@ -466,11 +504,12 @@ no_ui_rootfs() {
 no_ui_rootfs
 "$GATE" "$ROOT" >/dev/null 2>&1 && fail "fixture: the full gate accepted a rootfs without the UI payload"
 "$BASE_GATE" "$ROOT" >"$WORK/out" 2>&1 || { cat "$WORK/out" >&2; fail "the base gate refused a rootfs without the UI payload"; }
-for case in module link distfeeds; do
+for case in module link dns distfeeds; do
 	no_ui_rootfs
 	case $case in
 		module) rm -f "$ROOT/lib/modules/6.12-test/zram.ko" ;;
 		link) rm "$ROOT/etc/rc.d/S12bpirouter-ipsec-ipv4" ;;
+		dns) rm "$ROOT/etc/hotplug.d/iface/17-bpirouter-dns" ;;
 		distfeeds)
 			mkdir -p "$ROOT/etc/apk/repositories.d"
 			printf '%s/bpirouter/packages.adb\n' "$FEEDS" >"$ROOT/etc/apk/repositories.d/distfeeds.list" ;;
@@ -500,7 +539,7 @@ build_rootfs
 sed -i 's/^START=11/START=21/' "$ROOT/etc/init.d/bpirouter-cfg-recovery"
 must_refuse "the gate accepted recovery running after the services that read the config"
 
-# The failure mode the withdrawn fence had: a boot-path script that can exit
+# A boot-path script must not be able to exit
 # non-zero and take the whole network down with it.
 build_rootfs
 sed -i 's|--recover-config \|\| true|--recover-config|' "$ROOT/etc/init.d/bpirouter-cfg-recovery"

@@ -1,9 +1,9 @@
-# BpiRouter v1.6: features and use
+# BpiRouter v1.7: features and use
 
 [Chinese](FEATURES.zh-CN.md) · [Installation guide](INSTALLATION.md)
 
-This guide describes the v1.6 series for home users. Check your installed version;
-these instructions do not describe v1.5. Versions with an `rc` suffix are release
+This guide covers the v1.7 series for home users. Check your installed version
+before following these instructions. Versions with an `rc` suffix are release
 candidates for testing before the final release. Keep a backup and a way to
 reinstall before using it on a network
 you depend on. Available ports, Wi-Fi bands and mobile connections depend on
@@ -11,8 +11,8 @@ your board and installed hardware.
 
 ## Choose your hardware
 
-Images are provided for BPI-R4, BPI-R3, BPI-R4-Lite, BPI-R3-Mini, OpenWrt One,
-BPI-R4-Pro 8X and BPI-R4-Pro 4E. Always use the exact model's download.
+Use the [installation guide](INSTALLATION.md) to match the image to your
+exact board. BPI-R4-Mini A and BPI-R3-Mini require different images.
 R4-Pro 4E requires its own image; do not use an 8X image on it. On 4E, the WAN copper
 and SFP connections are alternatives selected at startup, not two simultaneous
 WAN ports. Copper is the default. They do not switch automatically when a cable
@@ -41,6 +41,11 @@ If you skip Wi-Fi, turn it on later in **Network → LAN & Wi-Fi**. The interfac
 offers English and Chinese, light and dark themes, and layouts for computers and
 phones.
 
+If the sign-in page reports too many attempts, wait for the indicated time
+before trying again. If the limit persists when you use a hostname or an IPv6
+address, try the router's LAN IPv4 address (default `https://192.168.100.1`).
+Use the current address if you changed it.
+
 Find the product version in **Home → System** or at the top of **System**.
 Check that it matches the version you installed. The separately listed OpenWrt
 version is not the BpiRouter product version. If the version is unknown, do not
@@ -52,7 +57,7 @@ assume which release is installed.
 |---|---|
 | Home | See Internet status, traffic, connected devices, Wi-Fi and router resource use. |
 | Network | Configure Internet connections, LAN addressing, Wi-Fi, mobile modules, USB sharing, Multi-WAN and WAN bandwidth shaping. |
-| Devices | Identify connected devices, give them names, and allow or block their access. |
+| Devices | Name devices, check traffic, configure DNS, and pause, schedule or block access. |
 | Segments | Set up separate Guest and IoT Wi-Fi networks, their access rules, DNS settings and shared bandwidth limits. |
 | Advanced | Configure remote networking, port forwarding, firewall rules, VPN and dynamic DNS; use network diagnostics. |
 | System | Change the router name, time and password; back up or restore settings, manage firmware, reboot or reset the router. |
@@ -131,14 +136,58 @@ do not need an extra Wi-Fi adapter. Review Internet access, local-network access
 and device-isolation settings before saving. Each enabled segment needs at least
 one Wi-Fi network.
 
-In **Devices**, use Allow or Block to change a device's access. A device name or
-address is a management aid, not proof of who is using it. Access schedules and
-DNS filtering (blocking by domain name) are not available in this release.
+In **Devices**, an administrator can select **Internet access** to pause a
+device for 1–1,440 minutes or set a weekly schedule. Select the days the
+block starts, using router local time. Friday 22:00 to 07:00 ends on Saturday.
+After a reboot, schedules and existing pauses wait for the clock to sync.
 
-For the Guest or IoT network, **Segments** can set the DNS servers its clients
-use, force clients to use those servers, and block encrypted DNS on port 853
-(DoT and DoQ). DNS-over-HTTPS cannot be blocked here: apps that use it bypass
-these settings.
+Pauses and schedules block Internet access, including through the router's
+VPN client. Wi-Fi stays connected. Existing access to local devices, Tailscale
+and router management stays unchanged. **Block** can also disconnect Wi-Fi
+and prevent access to the router. Only one restriction applies per device.
+**A pause replaces a schedule. The schedule does not return when the pause ends.**
+If the device changes its private MAC address, check its rules again.
+
+### DNS protection
+
+On **Home**, an administrator can open **DNS protection** and choose the
+ad and tracking list, the malicious and phishing site list, or both.
+Protection is off by default. The router downloads the selected lists and
+checks for updates between 03:00 and 05:00 local time. Applying changes can
+briefly interrupt DNS and automatic address assignment. If an update fails,
+the last usable list stays in use. Check the status after first enabling it
+because a list that has never downloaded cannot protect you.
+
+If a site stops working, check its domain in the panel. Allow it if needed.
+Manual rules cover subdomains and override subscriptions. The most specific
+manual rule wins. Filtering only covers queries the router resolves. Ads
+served from the same domain as the content can still appear.
+
+Administrators and operators can use **Devices → Device DNS**. For Guest and
+IoT, set defaults in **Segments**. A device's custom DNS addresses take
+priority for DHCPv4. Clear them to use the segment defaults again. Renew the
+device's lease or reconnect after a change. Queries sent to an external
+resolver bypass the lists.
+
+Forcing local DNS at either level redirects plain IPv4 DNS to the router
+and rejects plain DNS forwarded over IPv6. Blocking port 853 covers DoT
+and DoQ. Apps using external DNS over HTTPS can still bypass filtering.
+
+### Device traffic
+
+An administrator can enable **Device traffic** in **Devices** to see live
+rates and daily Internet usage. Recording is off by default. Guest devices
+are excluded by default. Devices are identified by MAC address, so changing
+it can split the history and invalidate an exclusion. Before turning recording
+on, tell your household and anyone else who uses this network. The router records
+usage totals without a browsing history. Local traffic between segments
+and Tailscale traffic are excluded. Use these estimates for comparisons,
+especially when the page reports incomplete or unattributed usage.
+
+History is kept for 30 days by default, up to 90 days. Older days may be
+removed early if space runs low. Turning recording off or excluding a device
+keeps previous history. **Clear history** permanently removes usage from
+both firmware slots and upgrade staging. Recording resumes if left enabled.
 
 ### Remote networking with Tailscale
 
@@ -255,6 +304,20 @@ network access settings. If a confirmation countdown appears, confirm only after
 checking that the connection still works.
 
 ## Settings, firmware and help
+
+Set the administrator password before using SSH or LuCI. SSH defaults to
+the main LAN only. Administrators can turn it off in **System**. This may
+interrupt SSH sessions. Compare HTTPS and SSH fingerprints with values
+obtained over a trusted connection. In **Management access and port
+forwarding**, check whether a service is listening and whether the local
+firewall permits connections. Neither alone proves Internet reachability. The
+same page lists port forwards and other openings to the WAN, such as VPN servers
+and custom firewall rules.
+
+In LuCI, generating a backup takes you to **System**. Sign in as a BpiRouter
+administrator to download it. Settings backups exclude device traffic
+history. An update that keeps settings may transfer only part of the history
+or none. Check the migration message before confirming the upgrade.
 
 Download a settings backup from **System** before significant changes. Backups
 may contain passwords and keys: store them privately and do not send them with

@@ -23,6 +23,7 @@ BOARD_BASES = {
     "bpi-r4-pro-4e": "openwrt-mediatek-filogic-bananapi_bpi-r4-pro-4e",
     "bpi-r3": "openwrt-mediatek-filogic-bananapi_bpi-r3",
     "bpi-r3-mini": "openwrt-mediatek-filogic-bananapi_bpi-r3-mini",
+    "bpi-r4-mini": "openwrt-mediatek-filogic-bananapi_bpi-r4-mini",
     "openwrt-one": "openwrt-mediatek-filogic-openwrt_one",
 }
 PRODUCT_BASES = set(BOARD_BASES.values())
@@ -43,11 +44,12 @@ def require_sku_qualified(name, where):
         die(f"{where}: R4-Pro artifact does not name its SKU: {name}")
 
 # These recovery inputs are emitted with SoC-wide names rather than the board
-# profile prefix. They are nevertheless formal deliverables for the two NAND
+# profile prefix. They are nevertheless deliverables for the NAND
 # recovery kits and must participate in clean, sidecar, collection and manifest
 # verification just like profile-prefixed images.
 EXTRA_ARTIFACTS = {
     BOARD_BASES["bpi-r3-mini"]: {"mt7986-ram-ddr4-bl2.bin": "bootloader"},
+    BOARD_BASES["bpi-r4-mini"]: {"mt7987-ram-comb-bl2.bin": "bootloader"},
     BOARD_BASES["openwrt-one"]: {"mt7981-ram-ddr4-bl2.bin": "bootloader"},
 }
 
@@ -353,7 +355,7 @@ def run_hash_script(source_dir, mode, path):
 
 
 def acceptance_bundle_sha(source_dir):
-    """Identity of the formal acceptance tool bundle built from this UI source.
+    """Identity of the on-device test tool bundle built from this UI source.
 
     The tools are delivered beside the image, so the on-device preflight binds
     them to the build through this value rather than through the rootfs.

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Shared exclusive lock for every mutation or build of one OpenWrt work tree.
 #
-# A coordinator may acquire the lock once and export the inherited descriptor
+# A calling script may acquire the lock once and export the inherited descriptor
 # across prepare.sh -> build-full.sh. Child scripts verify that the descriptor
 # names the expected lock file and re-flock the same open file description. A
 # standalone prepare/build opens and holds the same file until process exit.

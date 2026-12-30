@@ -1,0 +1,55 @@
+net: phy: air_an8811hb: mark the debugfs-only helpers as possibly unused
+
+Five helpers are called only from the code under
+CONFIG_AIR_AN8811HB_PHY_DEBUGFS. With that option off, which is how this
+tree builds the driver, the kernel's -Werror=unused-function stops the build. Mark them
+__maybe_unused instead of enabling the vendor debug interface in a product
+image. No functional change.
+
+--- a/drivers/net/phy/air_an8811hb.c
++++ b/drivers/net/phy/air_an8811hb.c
+@@ -570,7 +570,7 @@
+ 	return 0;
+ }
+ 
+-static int air_pbus_reg_read(struct phy_device *phydev,
++static int __maybe_unused air_pbus_reg_read(struct phy_device *phydev,
+ 			     unsigned int pbus_reg, u32 *pbus_data)
+ {
+ 	int ret;
+@@ -582,7 +582,7 @@
+ 	return ret;
+ }
+ 
+-static int air_pbus_reg_write(struct phy_device *phydev,
++static int __maybe_unused air_pbus_reg_write(struct phy_device *phydev,
+ 			      unsigned int pbus_reg, u32 pbus_data)
+ {
+ 	int ret = 0;
+@@ -776,7 +776,7 @@
+ 	return phy_restore_page(phydev, saved_page, ret);
+ }
+ 
+-static int air_phy_reg_modify(struct phy_device *phydev,
++static int __maybe_unused air_phy_reg_modify(struct phy_device *phydev,
+ 			     u16 reg, u16 mask, u16 set)
+ {
+ 	int val, newval;
+@@ -907,7 +907,7 @@
+ 	return ret;
+ }
+ 
+-static int air_phy_mmd_reg_modify(struct phy_device *phydev,
++static int __maybe_unused air_phy_mmd_reg_modify(struct phy_device *phydev,
+ 				 int devnum, u16 reg, u16 mask, u16 set)
+ {
+ 	int val, newval;
+@@ -1860,7 +1860,7 @@
+ 	return 0;
+ }
+ 
+-static int an8811hb_led_control(struct phy_device *phydev, int force_mode)
++static int __maybe_unused an8811hb_led_control(struct phy_device *phydev, int force_mode)
+ {
+ 	int ret = 0, id, on_evt;
+ 	struct an8811hb_priv *priv = phydev->priv;

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Executable v1.5 gate for the immutable offload policy and the bandwidth
+# Executable gate for the immutable offload policy and the bandwidth
 # execution-plane package graph. The migration owns exactly two firewall
 # options; unrelated firewall state must never be rewritten by this test shim.
 set -euo pipefail
@@ -162,7 +162,7 @@ for failure in set-hardware commit; do
 	grep -Fq 'revert firewall' "$CALLS" || fail "$failure did not revert its stage"
 done
 
-# Bind the policy and execution dependencies into every formal board payload.
+# Bind the policy and execution dependencies into the board payloads.
 grep -Fq '13-bpirouter-offload-disabled $(1)/etc/uci-defaults/' "$BASE_MAKEFILE" || \
 	fail "bpirouter-base does not install the offload migration"
 for driver in mt7915e mt7996e; do
@@ -198,14 +198,14 @@ grep -Fxq 'CONFIG_NET_SCH_FQ_CODEL=y' "$GENERIC_KERNEL_CONFIG" || \
 	fail "the locked kernel no longer builds the aggregate fq_codel leaf"
 grep -Fxq -- '-# CONFIG_MODULE_SRCVERSION_ALL is not set' "$SRCVERSION_PATCH" && \
 	grep -Fxq -- '+CONFIG_MODULE_SRCVERSION_ALL=y' "$SRCVERSION_PATCH" || \
-	fail "the kernel patch omits module identity metadata required by formal acceptance"
+	fail "the kernel patch omits module identity metadata"
 grep -Fxq 'CONFIG_MODULE_SRCVERSION_ALL=y' "$GENERIC_KERNEL_CONFIG" || \
-	fail "the prepared kernel config omits module identity metadata required by formal acceptance"
+	fail "the prepared kernel config omits module identity metadata"
 if grep -Fxq '# CONFIG_MODULE_SRCVERSION_ALL is not set' "$GENERIC_KERNEL_CONFIG"; then
 	fail "the prepared kernel config still disables module srcversion metadata"
 fi
 grep -Eq '^CONFIG_PACKAGE_tc=y$' "$BUILD_DIR/config/common.config" || \
-	fail "the six-board common config omits tc"
+	fail "the common config omits tc"
 for board in bpi-r3-mini bpi-r3 bpi-r4-lite bpi-r4-pro bpi-r4 openwrt-one; do
 	config="$BUILD_DIR/config/$board.config"
 	[ -f "$config" ] || fail "missing board config: $board.config"
@@ -216,4 +216,4 @@ for gate in "$BUILD_DIR/scripts/build-full.sh"; do
 	grep -Fq '"$SCRIPT_DIR/test-offload-disabled.sh"' "$gate" || \
 		fail "$(basename "$gate") does not run the offload gate"
 done
-echo "PASS: v1.5 offload migration, WED policy, zero-write idempotence, failure rollback, and six-board bandwidth dependency contract"
+echo "PASS: offload migration, WED policy, zero-write idempotence, failure rollback, and bandwidth dependency contract"

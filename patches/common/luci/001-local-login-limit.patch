@@ -1,0 +1,28 @@
+diff --git a/modules/luci-base/ucode/dispatcher.uc b/modules/luci-base/ucode/dispatcher.uc
+--- a/modules/luci-base/ucode/dispatcher.uc
++++ b/modules/luci-base/ucode/dispatcher.uc
+@@ -497,3 +497,14 @@
+ function session_setup(user, pass, path) {
++	// The local nginx proxy overwrites X-Real-IP with the socket peer.
++	let source = http.getenv('REMOTE_ADDR');
++	if (source == '127.0.0.1')
++		source = http.getenv('HTTP_X_REAL_IP');
++
++	function limit(action) {
++		return system(['/usr/bin/bpirouter-apid', '--local-login', 'luci', action, source], 3000) === 0;
++	}
++	if (!source || !limit('check'))
++		return null;
++
+ 	let timeout = uci.get('luci', 'sauth', 'sessiontime');
+ 	let login = ubus.call("session", "login", {
+@@ -505,3 +516,5 @@
+ 	openlog('dispatcher.uc');
+ 	if (type(login?.ubus_rpc_session) == 'string') {
++		if (!limit('success'))
++			return null;
+ 		ubus.call("session", "set", {
+@@ -517,2 +530,3 @@
++	limit('failure');
+ 	syslog(LOG_WARNING|LOG_AUTHPRIV, "luci: failed login on /%s for %s from %s",
+ 		join('/', map(path, p => urlencode(p))), urlencode(user || "?"), http.getenv("REMOTE_ADDR") || "?");

@@ -1,12 +1,12 @@
 # Copyright (C) 2026 Ning <mimallaus@gmail.com>
 # Strict sqm product-state reader.  Input is the uci config body prefixed by a
 # `package 'sqm'` line; success means either the product-empty state (no
-# sections at all) or the one complete bpir_sqm_wan queue the v1.5 renderer
+# sections at all) or the one complete bpir_sqm_wan queue the product renderer
 # writes.  Anything partial or foreign exits non-zero.
 #
-# This mirrors parseStrictSQM in the backend.  The two must agree: a state this
-# reader accepts is one the product can read back, and a state it rejects is one
-# the product refuses to serve.  Keep them in step.
+# The backend applies the same rules.  The two must agree: a state this reader
+# accepts is one the product can read back, and a state it rejects is one the
+# product refuses to serve.  Keep them in step.
 
 function bad() { invalid = 1; exit 1 }
 function uq(v) {
@@ -58,7 +58,7 @@ function valid_combination(queue, script) {
 		next
 	}
 	# A queue carries no lists.  Accepting one here would let a foreign shape
-	# through that the backend's exactOptionSet counts differently.
+	# through that the backend counts differently.
 	if (f[1] != "option") bad()
 	if (current == "" || n != 3 || f[2] !~ /^[A-Za-z_][A-Za-z0-9_]*$/) bad()
 	key = f[2]

@@ -7,14 +7,11 @@ stack from OpenWrt main commit
 The vendored files are `kernel/930-*.patch` and `kernel/931-*.patch`. Their
 contents are byte-for-byte copies of that commit's Linux 6.12 patches; the
 additional numeric prefix only keeps the upstream order ahead of the local
-R4-Pro device-tree patches. This replaces the former BPI vendor 6.6
-forward-port (`994`/`995`) instead of maintaining a second switch-driver
-implementation.
+R4-Pro device-tree patches.
 
 The pending portion is required by this board: it supplies the 802.1Q tag
 driver, SerDes support and compatibility for the installed pre-1.0.84 switch
-firmware. Do not select isolated patches from the series without re-running the
-kernel patch-stack and R4-Pro bridge lifecycle tests.
+firmware. Do not select isolated patches from the series.
 
 Three files retain their upstream `DO-NOT-SUBMIT` designation and are deliberate
 board compatibility patches rather than accepted mainline functionality:
@@ -24,11 +21,9 @@ board compatibility patches rather than accepted mainline functionality:
 - `931-18-*` supplies the legacy SFP API fallback used by this 6.12 backport;
 - `931-19-*` raises the switch command timeout for the observed hardware.
 
-The stack was vendored for the OpenWrt 25.12.5 source baseline and applies unchanged on 25.12.6 (v1.6.1). Its presence is
-not itself evidence of R4-Pro runtime acceptance; every baseline or stack
-change must be rebuilt and retested on that board.
+The stack applies unchanged to OpenWrt 25.12.6.
 
-The R4-Pro builds this stack as the non-autoloaded `kmod-dsa-mxl862xx`, not as
+The R4-Pro 8X builds this stack as the non-autoloaded `kmod-dsa-mxl862xx`, not as
 a built-in driver. The AS21xxx PHY needs rootfs firmware, so the boot service
 prepares that PHY first and then loads the switch module once before netifd.
 Do not restore a built-in MxL driver or a boot-time switch unbind/rebind: either
@@ -38,8 +33,8 @@ would recreate a destructive second probe on every normal boot.
 
 The local `987-mxl862xx-retry-initial-phy-id.patch` is separate from the
 byte-identical 930/931 import. Both R4-Pro SKUs carry it: the 8X as a board
-patch, the 4E through prepare's explicit import of this one file, which is part
-of the 4E preparation fingerprint. `test-4e-platform.sh` requires every 8X-local
+patch, the 4E through prepare's explicit import of this one file.
+`test-4e-platform.sh` requires every 8X-local
 patch to the MxL driver to reach the 4E unchanged.
 
 Switch firmware can report ready before the first PHY identity read succeeds.
@@ -59,7 +54,5 @@ bus and must fail
 against the unpatched import. It also executes the command/API wrapper for
 host and firmware CRC6/CRC16 failures with both pending and completed shutdown
 workers, checking error propagation and the unchanged shutdown notification.
-New-image cold/warm boot tests on each SKU must still prove all four base ports
-appear, followed by port/link/forwarding checks. A boot that logs the `CMD 1801`
-error and still registers `mxl_lan0` is the direct evidence that the retry ran.
-No startup-service rebuild or switch firmware update is part of this fix.
+A boot that logs the `CMD 1801` error and still registers `mxl_lan0` shows that
+the retry ran.

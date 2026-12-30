@@ -3,7 +3,6 @@
 """Apply the NOR patch and execute its environment with fake device commands.
 
 Host ash checks the command flow; it does not emulate U-Boot, USB or NAND.
-Run a NOR FIP build and board recovery separately before enabling this path.
 """
 import argparse
 import os
@@ -166,7 +165,7 @@ bootm() { exit 96; }
         recipe = (openwrt / "target/linux/mediatek/image/filogic.mk").read_text()
     else:
         archive = subprocess.check_output(["git", "-C", str(openwrt), "archive",
-                                           "f0a60eee2fe051741c643ea6118718aae1ef17fb",
+                                           "HEAD",
                                            "include/image-commands.mk",
                                            "target/linux/mediatek", "package/boot/uboot-mediatek/Makefile",
                                            "package/base-files/files/lib/upgrade/fwtool.sh"])

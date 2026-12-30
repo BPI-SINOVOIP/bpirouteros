@@ -3,7 +3,7 @@ BpiRouter UI — Proprietary Licence
 Copyright (c) 2026 Ning. All rights reserved.
 Contact: mimallaus@gmail.com
 
-This repository contains the BpiRouter management application: a Go backend
+This package contains the BpiRouter management application: a Go backend
 (bpirouter-apid) and a Vue web interface. It is proprietary software. No licence
 is granted except as stated below or by separate written agreement.
 

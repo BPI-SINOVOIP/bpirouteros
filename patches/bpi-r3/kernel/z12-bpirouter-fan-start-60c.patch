@@ -4,12 +4,11 @@ The pwm-fan is thermal-controlled; upstream mapped the active-low trip (60C)
 to cooling state 0 = OFF on this inverted fan (cooling-levels start at 255 =
 off), so the fan only spun from active-med (85C). Add a low level and shift
 the cooling-maps up one, mirroring R4's off/low/med/full ramp:
-  60C (active-low)  -> level 1 (duty 128, ~50%% speed)
+  60C (active-low)  -> level 1 (duty 128, ~50% speed)
   85C (active-med)  -> level 2 (duty 40)
  115C (active-high) -> level 3 (duty 0, full)
-Inverted fan: LOWER duty = FASTER. 128 (~50%%) reliably starts the fan and is
-quieter than the old 40. Tune on hardware: stalls at 60C -> lower it (e.g.
-96); too loud -> raise it (e.g. 192). mt7986 pwm #pwm-cells=2 (no polarity).
+Inverted fan: LOWER duty = FASTER. 128 (~50%) reliably starts the fan and is
+quieter than 40. mt7986 pwm #pwm-cells=2 (no polarity).
 
 --- a/arch/arm64/boot/dts/mediatek/mt7986a-bananapi-bpi-r3.dts
 +++ b/arch/arm64/boot/dts/mediatek/mt7986a-bananapi-bpi-r3.dts

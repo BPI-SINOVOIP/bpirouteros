@@ -1,0 +1,41 @@
+PCIe: run the two lanes as two one-lane ports (mt7987: R4-Mini A).
+
+The MT7987 BL2 (mtk_pcie_init) always selects "1 port 2 lane": both PCIe
+lanes belong to port 0. The R4-Mini A wires lane 0 to the M.2 slot and
+lane 1 to the on-board MT7990, which needs "2 port 1 lane". With the BL2
+default the MT7990 shows up on port 0 (bus 0000:01); when Linux then
+probes port 1 that link drops, and mt7996e takes a synchronous external
+abort on its first register access - a kernel panic on every boot.
+
+With the three registers below changed the MT7990 enumerates on port 1
+(bus 0001:01) and mt7996e loads. The BL2 is shared with the R4-Lite, so the board
+setting is made here, in the board's own U-Boot, before Linux starts.
+U-Boot itself does not use PCIe (CONFIG_PCI is off).
+--- a/board/mediatek/mt7987/mt7987_rfb.c
++++ b/board/mediatek/mt7987/mt7987_rfb.c
+@@ -11,6 +11,7 @@
+ #include <init.h>
+ #include <asm/global_data.h>
+ #include <asm/io.h>
++#include <linux/bitops.h>
+ #include <linux/delay.h>
+ #include <linux/libfdt.h>
+ 
+@@ -38,6 +39,17 @@
+ 		}
+ 	}
+ 	env_relocate();
++
++	/*
++	 * BL2 leaves the SoC's two PCIe lanes as one two-lane port. This board
++	 * wires lane 0 to the M.2 slot and lane 1 to the on-board MT7990, so
++	 * they have to be two one-lane ports before Linux brings PCIe up.
++	 * Registers and values as documented in BL2's mtk_pcie_init().
++	 */
++	setbits_le32(0x10021110, BIT(5));
++	clrbits_le32(0x11e4a088, GENMASK(3, 2));
++	clrbits_le32(0x11e4a188, GENMASK(3, 2));
++
+ 	return 0;
+ }
+ 

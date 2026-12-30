@@ -3,11 +3,21 @@
 [Chinese](INSTALLATION.zh-CN.md) · [Features and limitations](FEATURES.md)
 
 Use the files and feature guide supplied with the version you are installing.
-This guide covers v1.6 first installation, complete reinstallation and migration
-from BpiRouter v1.5. Installation erases settings and data on the destination
+This guide covers first installation and complete reinstallation of v1.7.
+Full installation erases settings and data on the destination
 storage. Do not upgrade another vendor's installation in place.
 
-### Moving from BpiRouter v1.5
+### Updating an existing BpiRouter installation
+
+For an update from v1.6, back up settings first. Follow the release notes
+for your model and use its upgrade image in **System → Firmware**. Check
+management access and connectivity before confirming the trial. The files
+in section 1 are for a full installation.
+
+### Earlier migration from BpiRouter v1.5 to v1.6
+
+The following instructions apply to the seven models available in v1.5.
+Use the matching v1.6 files for this step.
 
 - **OpenWrt One:** back up settings, then use the **v1.6 One flashkit and serial
   loader in section 3** for a complete reinstall. Neither an in-place update
@@ -40,6 +50,7 @@ follow installation progress. Keep any files or settings you need somewhere else
 | BPI-R4-Pro 4E | `bpi-r4-pro-4e` | `openwrt-mediatek-filogic-bananapi_bpi-r4-pro-4e-sdcard.img.gz` |
 | BPI-R3-Mini | `bpi-r3-mini` | `openwrt-mediatek-filogic-bananapi_bpi-r3-mini-flashkit.tar.gz` |
 | OpenWrt One | `openwrt-one` | `openwrt-mediatek-filogic-openwrt_one-flashkit.tar.gz` |
+| BPI-R4-Mini A (from v1.7) | `bpi-r4-mini` | `openwrt-mediatek-filogic-bananapi_bpi-r4-mini-flashkit.tar.gz` |
 
 Do not exchange files between 8X and 4E, between
 different models, or between releases. A `sysupgrade.itb` file is not the first
@@ -108,8 +119,10 @@ alone, to decide whether it is safe to continue.
 
 ## 3. Boards without an SD slot
 
-Applies to BPI-R3-Mini and OpenWrt One. Use the matching flashkit, a FAT32 USB
-stick, a serial adapter and an x86_64 Linux computer. Keep the kit's files together.
+Applies to BPI-R3-Mini, OpenWrt One and BPI-R4-Mini A. Use the matching flashkit,
+a FAT32 USB stick, a serial adapter (not needed for BPI-R4-Mini A) and an x86_64
+Linux computer. Keep the kit's
+files together. Steps 3 to 5 differ on BPI-R4-Mini A; see [its section](#bpi-r4-mini-a).
 
 ### Prepare the USB stick and start the installer
 
@@ -143,6 +156,37 @@ original firmware provides the same USB installation procedure.
    then power on. Wait for `eMMC OK: set strap to eMMC and power-cycle`.
 3. Power off, select eMMC boot and power on. Continue with section 4.
 
+### BPI-R4-Mini A
+
+This board has its own USB serial port, so no separate serial adapter is needed;
+on Linux it is usually `/dev/ttyACM0`. The loader must be given the baud rates
+below. Its default rates fail on this board. Before starting, determine the NAND
+and eMMC boot-switch settings from the manufacturer's guide; if the board labels
+do not clearly identify them, obtain them from Banana Pi. Do not guess.
+
+1. Complete steps 1 and 2 above. With the board powered off, insert the USB stick
+   and connect the board's serial port to the computer with a USB cable. The stick
+   must be in place before power-on, otherwise the new version is not installed.
+2. Close any serial terminal. From the extracted kit directory run the following,
+   replacing `/dev/ttyACM0` with the actual port:
+
+   ```bash
+   ./mtk_uartboot -s /dev/ttyACM0 -p ram-comb-bl2.bin --aarch64 -f snand-uboot.fip \
+       --brom-load-baudrate 115200 --bl2-load-baudrate 460800
+   ```
+
+3. Once the loader prints `Handshake...`, power on the board. The boot switch does
+   not need to be changed. The loader finishes after about a minute; reopen the
+   serial terminal. Wait for `NAND OK: remove USB, strap NAND, power-cycle`.
+   If writing or verification fails, do not advance. If `eMMC OK` or
+   `eMMC INSTALL FAILED` appears here instead, the USB stick was not read and
+   the new version was not installed: power off, check the stick and its two
+   files, and start again from step 1.
+4. Power off, remove the USB stick, set the boot switch to NAND and power on.
+   Wait for `eMMC OK: set strap to eMMC and power-cycle`. If
+   `eMMC INSTALL FAILED` appears, do not advance.
+5. Power off, set the boot switch to eMMC and power on. Continue with section 4.
+
 ### Finish on OpenWrt One
 
 1. The installer started by the loader reads the USB stick automatically.
@@ -150,7 +194,7 @@ original firmware provides the same USB installation procedure.
 2. Wait for `PROVISION OK - booting NAND` and the automatic restart. After
    writing has finished, power off, remove the USB stick, select NAND boot
    and power on. Continue with section 4. There is no eMMC stage.
-3. Only after installing the matching v1.6 system with the serial loader, later
+3. Only after installing the v1.6 or newer layout with the serial loader, later
    complete reinstalls can use its NAND-startup reset-button entry. Select NAND
    boot, insert the prepared matching USB stick while powered off, and hold the
    rear reset/back button during power-on. Wait for

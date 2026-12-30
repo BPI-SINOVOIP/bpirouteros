@@ -18,19 +18,10 @@ define Package/bpirouter-ui
   CATEGORY:=Network
   TITLE:=BpiRouter Web Management UI
 # sqm-scripts is a product-wide backend capability. bpirouter-base provides
-# the initial configuration and S2S denial rules, and requires mwan3 on all
-# seven SKUs. Missing-mwan3 behavior is exercised in isolated fixtures.
-# EC200A-AU is a seven-SKU USB Dongle candidate, including OpenWrt
-# One: own the option tty driver here instead of receiving it only by accident
-# through comgt-ncm on the five boards with modem slots.
-#
-# The backend no longer runs gcom at all -- every AT exchange, PIN entry
-# included, goes through its own single long-lived owner of the tty
-# (internal/atserial). comgt is kept here because netifd's NCM proto path still
-# needs it: comgt-ncm ships /lib/netifd/proto/ncm.sh and is selected by the five
-# boards with modem slots, while OpenWrt One (no slot, USB dongle only) selects
-# neither. Dropping this dependency is a separate change that has to be proven
-# per board against a real dial, not folded into the AT-ownership work.
+# the initial configuration and S2S denial rules, and requires mwan3 on every
+# board. Select the option tty driver here: OpenWrt One supports USB dongles
+# but does not select comgt-ncm, which pulls the driver in on other boards.
+# comgt is required by netifd's NCM protocol handler (/lib/netifd/proto/ncm.sh).
   DEPENDS:=+nginx-ssl +nginx-ssl-util +openssl-util +wireguard-tools +qrencode +jsonfilter +openvpn-openssl +uboot-envtools +lsblk +ddns-scripts +ddns-scripts-noip +ddns-scripts-cloudflare +sqm-scripts +comgt +kmod-usb-serial-option +tailscale +bpirouter-base
   # This feed is linked from outside the OpenWrt tree, so the default package
   # origin would be the builder's absolute checkout path. Record the path the
@@ -54,7 +45,7 @@ define Package/bpirouter-ui/install
 	$(INSTALL_DIR) $(1)/usr/libexec
 	$(INSTALL_BIN) ./files/libexec/bpirouter-reboot-worker $(1)/usr/libexec/
 	$(INSTALL_BIN) ./files/libexec/bpirouter-ota-restore $(1)/usr/libexec/
-# Provenance, written by bpirouter-ui/deploy/build.sh. Without it the only way
+# Provenance, supplied with the UI package. Without it the only way
 # to tell which source an image carries is to call RPCs and see which ones are
 # missing. Fails the build when absent rather than shipping an image that
 # cannot say what it is.

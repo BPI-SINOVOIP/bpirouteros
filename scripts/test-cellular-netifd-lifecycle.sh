@@ -94,8 +94,8 @@ grep -Fq 'return QMI_CMD_REQUEST;' "$check_dir/$UQMI_CTL_PATCH" || {
 	exit 1
 }
 
-# R4-Pro logs proved that the old parser passed "quectel\r" to json_select,
-# which rejected the supported modem as UNSUPPORTED_MODEM. An extra CR before
+# A parser that passes "quectel\r" to json_select rejects a supported modem as
+# UNSUPPORTED_MODEM. An extra CR before
 # LF reproduces that parsed value and pins the normalization at the real edge.
 (
 	INCLUDE_ONLY=1

@@ -1,0 +1,36 @@
+net: phy: mtk-2p5ge: disable EEE on MT7987
+
+The built-in 2.5G PHY of MT7987 advertises EEE for 100M, 1G and 2.5G by
+default and enters LPI while the kernel reports EEE as disabled. phylib does
+not list the 2.5G mode, and "ethtool --set-eee" changes nothing.
+
+With a MaxLinear MxL86252 as link partner, an idle 2.5G link drops about every
+11 minutes for 3 to 5 seconds. With the EEE advertisement cleared the PHY no
+longer enters LPI and the link stays up.
+
+Clear both advertisement registers after the firmware is loaded and mark EEE as
+unsupported, so phylib does not write them again.
+
+--- a/drivers/net/phy/mediatek/mtk-2p5ge.c
++++ b/drivers/net/phy/mediatek/mtk-2p5ge.c
+@@ -466,6 +466,20 @@
+ 	if (ret < 0)
+ 		return ret;
+ 
++	/* The MT7987 PHY advertises EEE by default and enters LPI on its own.
++	 * At 2.5G it then loses the link every few minutes with some partners.
++	 * phylib does not see the 2.5G mode, so clear the registers here.
++	 */
++	if (phydev->drv->phy_id == MTK_2P5GPHY_ID_MT7987) {
++		phy_disable_eee(phydev);
++		ret = phy_write_mmd(phydev, MDIO_MMD_AN, MDIO_AN_EEE_ADV, 0);
++		if (ret < 0)
++			return ret;
++		ret = phy_write_mmd(phydev, MDIO_MMD_AN, MDIO_AN_EEE_ADV2, 0);
++		if (ret < 0)
++			return ret;
++	}
++
+ 	/* Setup LED */
+ 	phy_set_bits_mmd(phydev, MDIO_MMD_VEND2, MTK_PHY_LED0_ON_CTRL,
+ 			 MTK_PHY_LED_ON_POLARITY | MTK_PHY_LED_ON_LINK10 |

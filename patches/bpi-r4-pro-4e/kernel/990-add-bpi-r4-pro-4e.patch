@@ -138,7 +138,7 @@ or SFP cage. Wiring follows BPI-R4Pro-V10-SCH-20250806, CM14/CM17/CM99 (4E).
 +		maximum-power-milliwatt = <3000>;
 +	};
 +
-+	/* Step 4 enables this only in the SFP WAN overlay. */
++	/* Enabled only in the SFP WAN overlay. */
 +	sfp_wan: sfp-wan {
 +		compatible = "sff,sfp";
 +		i2c-bus = <&sfp_wan_i2c>;
@@ -345,7 +345,7 @@ or SFP cage. Wiring follows BPI-R4Pro-V10-SCH-20250806, CM14/CM17/CM99 (4E).
 +	status = "okay";
 +};
 +
-+/* Shared PCB PCIe controllers; card population is checked on the 4E board. */
++/* PCIe controllers; the PCB is shared with the 8X. */
 +&pcie0 {
 +	status = "okay";
 +};

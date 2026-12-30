@@ -1,0 +1,47 @@
+MAC: create the base "ethaddr" without an Ethernet driver (mt7987: R4-Mini A).
+
+The product's base MAC address is U-Boot's saved "ethaddr": the board has
+no factory address, U-Boot makes a random one on the first boot, ab_seed
+saves it, and fdt_fixup_ethernet() hands it to Linux through the
+ethernet0 alias (LAN = base, WAN = base + 1, Wi-Fi from the same base).
+
+On the other boards the random address comes from the network core
+when it probes the Ethernet device (CONFIG_NET_RANDOM_ETHADDR). This
+board's U-Boot has no driver for either port ("No ethernet found"), so
+"ethaddr" would not be created and Linux would give the LAN port a new random
+address on every boot, which would also move the Wi-Fi addresses derived from it.
+
+Create it in board_late_init() with the same helper when the environment
+has none. An existing "ethaddr" is never replaced.
+--- a/board/mediatek/mt7987/mt7987_rfb.c
++++ b/board/mediatek/mt7987/mt7987_rfb.c
+@@ -9,6 +9,7 @@
+ #include <button.h>
+ #include <env.h>
+ #include <init.h>
++#include <net.h>
+ #include <asm/global_data.h>
+ #include <asm/io.h>
+ #include <linux/bitops.h>
+@@ -41,6 +42,21 @@
+ 	env_relocate();
+ 
+ 	/*
++	 * The base MAC address is the saved "ethaddr"; Linux gets it through
++	 * the ethernet0 alias. On the other boards the network core creates a
++	 * random one when it probes the Ethernet device. This U-Boot has no
++	 * Ethernet driver, so create it here the same way. bootcmd's ab_seed
++	 * saves the environment on the first boot.
++	 */
++	if (!env_get("ethaddr")) {
++		uchar mac[ARP_HLEN];
++
++		net_random_ethaddr(mac);
++		printf("Warning: using random MAC address - %pM\n", mac);
++		eth_env_set_enetaddr("ethaddr", mac);
++	}
++
++	/*
+ 	 * BL2 leaves the SoC's two PCIe lanes as one two-lane port. This board
+ 	 * wires lane 0 to the M.2 slot and lane 1 to the on-board MT7990, so
+ 	 * they have to be two one-lane ports before Linux brings PCIe up.

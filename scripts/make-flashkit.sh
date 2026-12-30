@@ -2,8 +2,8 @@
 # make-flashkit.sh — collect the bring-up / repair flashing kit for a board into
 # the target output dir, after a full build. Gathers the (already-built) UART /
 # NAND artifacts from BIN_DIR + the vendored mtk_uartboot + the runbook, and
-# writes SHA256SUMS and a release tarball. R3 Mini and OpenWrt One depend on
-# this kit for the deepest documented recovery layer, so partial kits fail.
+# writes SHA256SUMS and a release tarball. R3 Mini, R4-Mini A and OpenWrt One
+# depend on this kit for the deepest documented recovery layer, so partial kits fail.
 #
 # Usage: ./scripts/make-flashkit.sh --board bpi-r3-mini
 set -eo pipefail
@@ -39,11 +39,12 @@ OUT="$BIN/flashkit-$BOARD"
 # pick first matching file or empty (never fails the script under set -e)
 pick() { { ls $1 2>/dev/null || true; } | head -1; }
 
-# Formal builds clear this exact SoC-wide file before make. Accept only the file
-# reinstalled into BIN_DIR by this build; build_dir is an incremental cache and
-# cannot prove that a matching BL2 belongs to the current board, lock or run.
-RAMBL2="$BIN/${SOC_SHORT}-ram-ddr4-bl2.bin"
-[ -f "$RAMBL2" ] || fail "missing current-build ${SOC_SHORT} RAM DDR4 BL2 in BIN_DIR"
+# Accept only the file in BIN_DIR; build_dir is an incremental cache and cannot
+# prove that a matching BL2 belongs to the current board. Boards without a
+# RAM_BL2 field use the DDR4 RAM BL2.
+RAM_BL2="${RAM_BL2:-${SOC_SHORT}-ram-ddr4}"
+RAMBL2="$BIN/${RAM_BL2}-bl2.bin"
+[ -f "$RAMBL2" ] || fail "missing current-build ${RAM_BL2} BL2 in BIN_DIR"
 # Prefer a dedicated provisioning u-boot fip (ram-bl31-uboot.fip) for the BROM
 # payload if the board builds one (openwrt-one: ENV_IS_NOWHERE, auto USB->NAND
 # flash); otherwise the snand fip already is the provisioning u-boot (r3-mini).
@@ -62,7 +63,7 @@ copy_required() { # src dst
     echo "  + $2  ($(basename "$1"))"
     copied=$((copied+1))
 }
-copy_required "$RAMBL2"   ram-ddr4-bl2.bin
+copy_required "$RAMBL2"   "${RAM_BL2#*-}-bl2.bin"
 copy_required "$SNANDFIP" snand-uboot.fip
 copy_required "$FACTORY"  snand-factory.bin
 
@@ -98,6 +99,7 @@ echo "  + mtk_uartboot (vendored, linux-x86_64) + source + AGPL-3.0 text"
     done
 case "$BOARD" in
     bpi-r3-mini) RUNBOOK=RUNBOOK-r3mini.md ;;
+    bpi-r4-mini) RUNBOOK=RUNBOOK-r4mini.md ;;
     openwrt-one) RUNBOOK=RUNBOOK-openwrt-one.md ;;
     *) fail "no formal flashkit contract for $BOARD" ;;
 esac

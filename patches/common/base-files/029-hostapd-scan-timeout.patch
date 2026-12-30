@@ -1,0 +1,40 @@
+diff --git a/package/network/services/hostapd/Makefile b/package/network/services/hostapd/Makefile
+index 4b5674c4..23a29af5 100644
+--- a/package/network/services/hostapd/Makefile
++++ b/package/network/services/hostapd/Makefile
+@@ -5,7 +5,7 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=hostapd
+-PKG_RELEASE:=11
++PKG_RELEASE:=12
+ 
+ PKG_SOURCE_URL:=https://w1.fi/hostap.git
+ PKG_SOURCE_PROTO:=git
+diff --git a/package/network/services/hostapd/patches/900-bpirouter-nl80211-scan-timeout-of-removed-bss.patch b/package/network/services/hostapd/patches/900-bpirouter-nl80211-scan-timeout-of-removed-bss.patch
+new file mode 100644
+index 00000000..3f8aed65
+--- /dev/null
++++ b/package/network/services/hostapd/patches/900-bpirouter-nl80211-scan-timeout-of-removed-bss.patch
+@@ -0,0 +1,21 @@
++nl80211: cancel the scan timeout of every removed BSS
++
++The radios of a multi-radio wiphy share one driver instance, so the BSS of
++the second or third radio is not the first one in its list. Removing it
++during a scan left the scan timeout registered with a pointer to the freed
++hostapd_data, and hostapd crashed when the timeout ran up to 30 seconds
++later. Patch 192 covers the first BSS only.
++
++---
++--- a/src/drivers/driver_nl80211.c
+++++ b/src/drivers/driver_nl80211.c
++@@ -9276,6 +9276,9 @@
++ 
++ 	if (bss != drv->first_bss) {
++ 		struct i802_bss *tbss;
+++
+++		/* A pending scan timeout still refers to this BSS */
+++		eloop_cancel_timeout(wpa_driver_nl80211_scan_timeout, drv, bss->ctx);
++ 
++ 		wpa_printf(MSG_DEBUG, "nl80211: Not the first BSS - remove it");
++ 		for (tbss = drv->first_bss; tbss; tbss = tbss->next) {

@@ -4,9 +4,8 @@ The BPI-R4 Pro 8X 10G WAN PHY (Aeonsemi AS21010P, phy28) is reset in u-boot
 (board_late_init, see u-boot z13) and needs a short bootstrap before its c45
 ID is valid. Delay the MDIO bus scan so the PHY is ready when get_phy_c45_ids
 reads it; otherwise the scan misses it and eth1 falls back to a generic c45
-PHY. Bring-up margin of 15s tuned down to 3s. Kept as the scan-time readiness
-guard: its timing dependency is empirical (not simply POR bootstrap), so it
-stays even though u-boot now resets the PHY.
+PHY. The 3s delay is empirical (not simply POR bootstrap), so it is needed
+even though u-boot resets the PHY.
 --- a/drivers/net/ethernet/mediatek/mtk_eth_soc.c
 +++ b/drivers/net/ethernet/mediatek/mtk_eth_soc.c
 @@ -880,6 +880,11 @@

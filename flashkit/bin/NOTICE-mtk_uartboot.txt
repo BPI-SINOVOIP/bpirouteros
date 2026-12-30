@@ -31,5 +31,5 @@ Host requirement: x86_64 Linux. The binary is static-pie linked, so it needs no
 runtime libraries, but it is NOT portable to arm64 hosts -- build from the
 bundled source or fetch the matching upstream asset if flashing from one.
 
-Used by RUNBOOK-r3mini.md and RUNBOOK-openwrt-one.md to push the BL2 payload
-over UART on boards that cannot be provisioned from SD (archetypes 2 and 3).
+Used to push the BL2 payload over UART on boards that cannot be provisioned
+from SD.

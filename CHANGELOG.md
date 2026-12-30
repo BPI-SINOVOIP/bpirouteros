@@ -7,6 +7,54 @@ and installation instructions, see the [feature guide](FEATURES.md) and
 For the purpose, board scope and origin of the current patch groups, see the
 [patch guide](PATCHES.md).
 
+## v1.7.0
+
+Feature release based on OpenWrt 25.12.6. BPI-R4-Mini A joins the seven
+models of v1.6.1.
+
+### New features
+
+- DNS protection: optional block lists for ads and trackers and for malware
+  and phishing (HaGeZi's DNS Blocklists), nightly updates, a domain test and
+  manual allow and block rules. Off by default.
+- Device traffic: live speed and daily Internet usage per device, kept for 30
+  days by default and up to 90. Off by default; guest devices are excluded by
+  default.
+- Pause a device's Internet access for up to 24 hours, or set weekly times
+  without Internet access.
+- DNS servers for a single device can be set in the web interface.
+- System lists which management services can be reached from the LAN, the
+  Internet and remote networking, and which ports are open to the Internet. It
+  also shows the HTTPS and SSH fingerprints.
+- The mobile network page shows 4G or 5G. The local network page warns when
+  another DHCP server was found on the LAN at start-up.
+
+### Security
+
+- SSH does not start and LuCI accepts no login until the setup wizard has set
+  an administrator password.
+- SSH can be turned off in System. Repeated failed SSH and LuCI logins are
+  slowed down.
+- Security fixes for uhttpd, hostapd, dnsmasq, Dropbear, BusyBox, odhcpd,
+  procd, OpenSSL 3.5.10, Mbed TLS 3.6.8, nginx 1.30.9, OpenVPN 2.7.10 and
+  others. Tailscale moves from 1.98.3 to 1.106.5, built with Go 1.27.5.
+- The LuCI session cookie is sent over HTTPS only.
+
+### Fixes
+
+- 6 GHz with the automatic channel can be turned on. Two crashes on Wi-Fi
+  changes, in netifd and hostapd, are fixed.
+- After a WAN change, the page reports the state of the edited WAN only.
+- New domain names resolve within 2 seconds after a Multi-WAN switch.
+- Energy-saving mode (EEE) is off on the MT7987 built-in 2.5G port.
+- Bandwidth shaping no longer stays blocked after a WAN MTU change.
+- Editing or deleting a firewall rule or port forward can no longer affect a
+  different rule when the list was changed elsewhere.
+- Firewall changes no longer fail with hundreds of port forwards.
+- No false warning when OpenVPN or the WireGuard client is turned off. The
+  Wi-Fi country can be changed while Wi-Fi is off.
+- Restoring a settings backup asks first and reloads the page afterwards.
+
 ## v1.6.1
 
 Maintenance release for the same seven models, based on OpenWrt 25.12.6.

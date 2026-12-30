@@ -1,0 +1,48 @@
+diff --git a/package/network/services/uhttpd/Makefile b/package/network/services/uhttpd/Makefile
+index c2a3257..ba8233a 100644
+--- a/package/network/services/uhttpd/Makefile
++++ b/package/network/services/uhttpd/Makefile
+@@ -9,9 +9,9 @@ PKG_RELEASE:=1
+ 
+ PKG_SOURCE_PROTO:=git
+ PKG_SOURCE_URL=$(PROJECT_GIT)/project/uhttpd.git
+-PKG_SOURCE_DATE:=2026-08-24
+-PKG_SOURCE_VERSION:=373145f72c884c36a2b16f7f47e74ffae06bd754
+-PKG_MIRROR_HASH:=3d1533281f0c78fc6f1118dd0635b7bd2d0c823e6c7ad63aec818769fac3cde9
++PKG_SOURCE_DATE:=2026-11-05
++PKG_SOURCE_VERSION:=93b05e0b65d91c23c5aa8fdde378df1f174ec71d
++PKG_MIRROR_HASH:=8305c6d4c63aa3c8f6471c55256a378dd9ee3b2898e0b3c096540ba4ec23f2db
+ PKG_MAINTAINER:=Felix Fietkau <nbd@nbd.name>
+ PKG_LICENSE:=ISC
+ 
+diff --git a/package/network/services/uhttpd/files/uhttpd.config b/package/network/services/uhttpd/files/uhttpd.config
+index ce76fe6..fb8397a 100644
+--- a/package/network/services/uhttpd/files/uhttpd.config
++++ b/package/network/services/uhttpd/files/uhttpd.config
+@@ -26,6 +26,14 @@ config uhttpd main
+ 	# below the limit again.
+ 	option max_requests 3
+ 
++	# Maximum number of concurrent script requests per source
++	# address. Limits how many of the max_requests script slots a
++	# single client may occupy at once, so that one host cannot
++	# monopolise the script pool and starve other clients.
++	# Defaults to half of max_requests, rounded up; a value of 0
++	# disables the per-source limit.
++#	option max_requests_per_source 2
++
+ 	# Maximum number of concurrent connections.
+ 	# If this number is exceeded, further TCP connection
+ 	# attempts are queued until the number of active
+diff --git a/package/network/services/uhttpd/files/uhttpd.init b/package/network/services/uhttpd/files/uhttpd.init
+index c6e0b21..f7b3239 100755
+--- a/package/network/services/uhttpd/files/uhttpd.init
++++ b/package/network/services/uhttpd/files/uhttpd.init
+@@ -164,6 +164,7 @@ start_instance()
+ 	append_arg "$cfg" tcp_keepalive "-A"
+ 	append_arg "$cfg" error_page "-E"
+ 	append_arg "$cfg" max_requests "-n" 3
++	append_arg "$cfg" max_requests_per_source "-W"
+ 	append_arg "$cfg" max_connections "-N"
+ 
+ 	append_bool "$cfg" no_ubusauth "-a" 0

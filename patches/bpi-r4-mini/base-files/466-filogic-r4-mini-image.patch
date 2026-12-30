@@ -1,0 +1,242 @@
+filogic: build images for the Banana Pi BPI-R4 Mini A
+
+  * Device/bananapi_bpi-r4-mini: the R3-Mini install method (no SD slot, a
+    SPI-NAND factory image that installs the eMMC) with the R4-Lite's MT7987
+    boot chain. The eMMC layout is the common one: two firmware slots and
+    cfgstage.
+  * U-Boot variants for eMMC and SPI-NAND.
+  * sysupgrade and fw_env handling as for the R4-Lite.
+  * kmod-phy-airoha-an8811hb and its firmware package. The firmware files are
+    the ones linux-firmware ships under airoha/an8811hb.
+
+diff --git a/package/boot/uboot-mediatek/Makefile b/package/boot/uboot-mediatek/Makefile
+index c00ce47..e232be3 100644
+--- a/package/boot/uboot-mediatek/Makefile
++++ b/package/boot/uboot-mediatek/Makefile
+@@ -1180,6 +1180,30 @@ define U-Boot/mt7988_bananapi_bpi-r4-poe-snand
+   DEPENDS:=+trusted-firmware-a-mt7988-spim-nand-ubi-comb
+ endef
+ 
++define U-Boot/mt7987_bananapi_bpi-r4-mini-emmc
++  NAME:=BananaPi BPi-R4 Mini
++  BUILD_SUBTARGET:=filogic
++  BUILD_DEVICES:=bananapi_bpi-r4-mini
++  UBOOT_CONFIG:=mt7987a_bpi-r4-mini-emmc
++  UBOOT_IMAGE:=u-boot.fip
++  BL2_BOOTDEV:=emmc
++  BL2_SOC:=mt7987
++  BL2_DDRTYPE:=comb
++  DEPENDS:=+trusted-firmware-a-mt7987-emmc-comb
++endef
++
++define U-Boot/mt7987_bananapi_bpi-r4-mini-snand
++  NAME:=BananaPi BPi-R4 Mini
++  BUILD_SUBTARGET:=filogic
++  BUILD_DEVICES:=bananapi_bpi-r4-mini
++  UBOOT_CONFIG:=mt7987a_bpi-r4-mini-snand
++  UBOOT_IMAGE:=u-boot.fip
++  BL2_BOOTDEV:=spim-nand2-ubi
++  BL2_SOC:=mt7987
++  BL2_DDRTYPE:=comb
++  DEPENDS:=+trusted-firmware-a-mt7987-spim-nand2-ubi-comb
++endef
++
+ define U-Boot/mt7987_rfb-emmc
+   NAME:=MT7987 Reference Board
+   BUILD_SUBTARGET:=filogic
+@@ -1368,6 +1392,8 @@ UBOOT_TARGETS := \
+ 	mt7987_bananapi_bpi-r4-lite-sdmmc \
+ 	mt7987_bananapi_bpi-r4-lite-snand \
+ 	mt7987_bananapi_bpi-r4-lite-nor \
++	mt7987_bananapi_bpi-r4-mini-emmc \
++	mt7987_bananapi_bpi-r4-mini-snand \
+ 	mt7987_rfb-emmc \
+ 	mt7987_rfb-sd \
+ 	mt7987_rfb-spim-nand \
+diff --git a/package/boot/uboot-tools/uboot-envtools/files/mediatek_filogic b/package/boot/uboot-tools/uboot-envtools/files/mediatek_filogic
+index fac81e7..18d194a 100644
+--- a/package/boot/uboot-tools/uboot-envtools/files/mediatek_filogic
++++ b/package/boot/uboot-tools/uboot-envtools/files/mediatek_filogic
+@@ -97,6 +97,7 @@ bananapi,bpi-r3|\
+ bananapi,bpi-r3-mini|\
+ bananapi,bpi-r4|\
+ bananapi,bpi-r4-lite|\
++bananapi,bpi-r4-mini|\
+ bananapi,bpi-r4-poe|\
+ cmcc,rax3000m|\
+ jdcloud,re-cp-03)
+diff --git a/package/firmware/linux-firmware/airoha.mk b/package/firmware/linux-firmware/airoha.mk
+index 6dfb1dc..4559452 100644
+--- a/package/firmware/linux-firmware/airoha.mk
++++ b/package/firmware/linux-firmware/airoha.mk
+@@ -16,6 +16,17 @@ endef
+ 
+ $(eval $(call BuildPackage,airoha-en8811h-firmware))
+ 
++Package/airoha-an8811hb-firmware = $(call Package/firmware-default,Airoha AN8811HB 2.5G Ethernet PHY firmware,,LICENSE.airoha)
++define Package/airoha-an8811hb-firmware/install
++	$(INSTALL_DIR) $(1)/lib/firmware/airoha/an8811hb
++	$(CP) \
++		$(PKG_BUILD_DIR)/airoha/an8811hb/EthMD32_CRC.DM.bin \
++		$(PKG_BUILD_DIR)/airoha/an8811hb/EthMD32_CRC.DSP.bin \
++		$(1)/lib/firmware/airoha/an8811hb
++endef
++
++$(eval $(call BuildPackage,airoha-an8811hb-firmware))
++
+ 
+ Package/airoha-en7581-npu-firmware = $(call Package/firmware-default,Airoha EN7581 NPU firmware,,LICENSE.airoha)
+ define Package/airoha-en7581-npu-firmware/install
+diff --git a/package/kernel/linux/modules/netdevices.mk b/package/kernel/linux/modules/netdevices.mk
+index 42fc497..fb89c3a 100644
+--- a/package/kernel/linux/modules/netdevices.mk
++++ b/package/kernel/linux/modules/netdevices.mk
+@@ -606,6 +606,23 @@ endef
+ $(eval $(call KernelPackage,phy-airoha-en8811h))
+ 
+ 
++define KernelPackage/phy-airoha-an8811hb
++  SUBMENU:=$(NETWORK_DEVICES_MENU)
++  TITLE:=Airoha AN8811HB 2.5G Ethernet PHY
++  DEPENDS:=+airoha-an8811hb-firmware +kmod-libphy
++  KCONFIG:=CONFIG_AIR_AN8811HB_PHY
++  FILES:= \
++   $(LINUX_DIR)/drivers/net/phy/air_an8811hb.ko
++  AUTOLOAD:=$(call AutoLoad,18,air_an8811hb,1)
++endef
++
++define KernelPackage/phy-airoha-an8811hb/description
++  Kernel module for the Airoha AN8811HB 2.5G Ethernet PHY
++endef
++
++$(eval $(call KernelPackage,phy-airoha-an8811hb))
++
++
+ define KernelPackage/phy-aquantia
+   SUBMENU:=$(NETWORK_DEVICES_MENU)
+   TITLE:=Aquantia Ethernet PHYs
+diff --git a/target/linux/generic/config-6.12 b/target/linux/generic/config-6.12
+index b839bfc..cb95b47 100644
+--- a/target/linux/generic/config-6.12
++++ b/target/linux/generic/config-6.12
+@@ -169,6 +169,8 @@ CONFIG_AF_UNIX_OOB=y
+ # CONFIG_AHCI_QORIQ is not set
+ # CONFIG_AHCI_XGENE is not set
+ CONFIG_AIO=y
++# CONFIG_AIR_AN8811HB_PHY is not set
++# CONFIG_AIR_AN8811HB_PHY_DEBUGFS is not set
+ # CONFIG_AIR_EN8811H_PHY is not set
+ # CONFIG_AIX_PARTITION is not set
+ # CONFIG_AK09911 is not set
+diff --git a/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh b/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
+index f7cbd40..23244e1 100644
+--- a/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
++++ b/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
+@@ -119,6 +119,7 @@ platform_do_upgrade() {
+ 	bananapi,bpi-r4-2g5|\
+ 	bananapi,bpi-r4-poe|\
+ 	bananapi,bpi-r4-lite|\
++	bananapi,bpi-r4-mini|\
+ 	bazis,ax3000wm|\
+ 	cmcc,a10-ubootmod|\
+ 	cmcc,rax3000m|\
+@@ -361,6 +362,7 @@ platform_check_image() {
+ 	bananapi,bpi-r4-2g5|\
+ 	bananapi,bpi-r4-poe|\
+ 	bananapi,bpi-r4-lite|\
++	bananapi,bpi-r4-mini|\
+ 	bazis,ax3000wm|\
+ 	cmcc,a10-ubootmod|\
+ 	cmcc,rax3000m|\
+@@ -436,6 +438,7 @@ platform_copy_config() {
+ 	bananapi,bpi-r4-2g5|\
+ 	bananapi,bpi-r4-poe|\
+ 	bananapi,bpi-r4-lite|\
++	bananapi,bpi-r4-mini|\
+ 	cmcc,rax3000m|\
+ 	gatonetworks,gdsp|\
+ 	mediatek,mt7988a-rfb)
+diff --git a/target/linux/mediatek/image/filogic.mk b/target/linux/mediatek/image/filogic.mk
+index 0c7d6a2..8c5ae81 100644
+--- a/target/linux/mediatek/image/filogic.mk
++++ b/target/linux/mediatek/image/filogic.mk
+@@ -808,6 +808,79 @@ endif
+ endef
+ TARGET_DEVICES += bananapi_bpi-r4-lite
+ 
++# --- BPI-R4 Mini A: no SD slot; the SPI-NAND factory image installs the eMMC ---
++# The two helpers below are the ones the R3-Mini recipe uses (its board patch
++# defines them for that build only).
++# stage-as <name>: copy the just-built $@ to STAGING_DIR_IMAGE/<name>, then
++# empty $@ so the following pipe steps build the real artifact from scratch.
++define Build/stage-as
++	cp $@ $(STAGING_DIR_IMAGE)/$(1)
++	: > $@
++endef
++
++# append-emmc-gpt: append the eMMC A/B GPT to $@ without bpir-gpt's copy of $@
++# onto itself (bpir-gpt only works at the start of a chain).
++# The layout must stay in sync with Build/bpir-gpt emmc.
++define Build/append-emmc-gpt
++	ptgen -g -o $@.eigpt -a 1 -l 1024 \
++		-t 0x83 -N ubootenv	-r	-p 512k@4M \
++		-t 0x83 -N factory	-r	-p 2M@4608k \
++		-t 0xef -N fip		-r	-p 4M@6656k \
++		-t 0x2e -N production		-p $(CONFIG_TARGET_ROOTFS_PARTSIZE)M@32M \
++		-t 0x2e -N production_b		-p $(CONFIG_TARGET_ROOTFS_PARTSIZE)M \
++		-t 0x83 -N cfgstage		-p 32M
++	cat $@.eigpt >> $@
++	rm -f $@.eigpt
++endef
++
++define Device/bananapi_bpi-r4-mini
++  DEVICE_VENDOR := Bananapi
++  DEVICE_MODEL := BPi-R4 Mini
++  DEVICE_VARIANT := A
++  DEVICE_DTS := mt7987a-bananapi-bpi-r4-mini
++  DEVICE_DTS_CONFIG := config-mt7987a-bananapi-bpi-r4-mini
++  DEVICE_DTS_DIR := ../dts
++  DEVICE_DTS_LOADADDR := 0x4ff00000
++  DEVICE_PACKAGES := kmod-eeprom-at24 kmod-phy-airoha-an8811hb kmod-usb3 \
++		     e2fsprogs f2fsck mkf2fs mt7987-2p5g-phy-firmware
++  KERNEL_LOADADDR := 0x40000000
++  KERNEL := kernel-bin | gzip
++  BLOCKSIZE := 128k
++  PAGESIZE := 2048
++  KERNEL_IN_UBI := 1
++  UBOOTENV_IN_UBI := 1
++  IMAGES := sysupgrade.itb
++ifeq ($(DUMP),)
++  IMAGE_SIZE := $$(shell expr 64 + $$(CONFIG_TARGET_ROOTFS_PARTSIZE))m
++endif
++  IMAGE/sysupgrade.itb := append-kernel | \
++    fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-static-with-rootfs | \
++    pad-rootfs | append-metadata
++  ARTIFACTS := \
++	emmc-gpt.bin emmc-preloader.bin emmc-bl31-uboot.fip \
++	snand-factory.bin snand-preloader.bin snand-bl31-uboot.fip
++  ARTIFACT/emmc-gpt.bin := bpir-gpt emmc
++  ARTIFACT/emmc-preloader.bin := mt7987-bl2 emmc-comb
++  ARTIFACT/emmc-bl31-uboot.fip := mt7987-bl31-uboot bananapi_bpi-r4-mini-emmc
++  # First an 8 MiB eMMC install payload at the offsets the U-Boot environments
++  # read it with (BL2 at 0, eMMC FIP at 0x100000, GPT at 0x500000, a blank
++  # environment at 0x600000), staged as the emmc_install UBI volume. Then the
++  # NAND image itself: one BL2 in the 2 MiB bl2-nand partition, then the UBI.
++  # The MT7987 BL2 is larger than 256 KiB, so the R3-Mini layout of four copies
++  # 256 KiB apart does not fit here.
++  ARTIFACT/snand-factory.bin := mt7987-bl2 emmc-comb | pad-to 1024k | \
++				mt7987-bl31-uboot bananapi_bpi-r4-mini-emmc | pad-to 5120k | \
++				append-emmc-gpt | pad-to 6144k | pad-to 8192k | \
++				stage-as bpi-r4-mini-emmc-install.bin | \
++				mt7987-bl2 spim-nand2-ubi-comb | pad-to 2048k | \
++				ubinize-image fit squashfs-sysupgrade.itb
++  ARTIFACT/snand-preloader.bin := mt7987-bl2 spim-nand2-ubi-comb
++  ARTIFACT/snand-bl31-uboot.fip := mt7987-bl31-uboot bananapi_bpi-r4-mini-snand
++  UBINIZE_PARTS := fip=:$(STAGING_DIR_IMAGE)/mt7987_bananapi_bpi-r4-mini-snand-u-boot.fip
++  UBINIZE_PARTS += emmc_install=:$(STAGING_DIR_IMAGE)/bpi-r4-mini-emmc-install.bin
++endef
++TARGET_DEVICES += bananapi_bpi-r4-mini
++
+ define Device/bazis_ax3000wm
+   DEVICE_VENDOR := Bazis
+   DEVICE_MODEL := AX3000WM

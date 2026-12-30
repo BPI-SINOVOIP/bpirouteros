@@ -3,7 +3,7 @@
 
 # The running-system long-press must enter apid's factory-reset transaction.
 # Never fall back to factoryreset/firstboot here: only apid can seal and drain
-# its in-process writers and share the API's OTA/D21/restore admission gates.
+# its in-process writers and share the API's OTA, multi-WAN and restore admission gates.
 
 pids="$(pidof bpirouter-apid 2>/dev/null)" || exit 1
 set -- $pids

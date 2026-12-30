@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=bpirouter-base
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=6
+PKG_RELEASE:=8
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -31,6 +31,8 @@ define Package/bpirouter-base/conffiles
 endef
 
 define Package/bpirouter-base/install
+	$(INSTALL_DIR) $(1)/lib/upgrade
+	$(INSTALL_DATA) ./files/lib/upgrade/zz-bpirouter-traffic.sh $(1)/lib/upgrade/
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_CONF) ./files/etc/config/bpirouter $(1)/etc/config/bpirouter
 	$(INSTALL_DIR) $(1)/etc/uci-defaults
@@ -38,6 +40,8 @@ define Package/bpirouter-base/install
 	$(INSTALL_BIN) ./files/etc/uci-defaults/12-bpirouter-sqm-canonical $(1)/etc/uci-defaults/
 	$(INSTALL_BIN) ./files/etc/uci-defaults/13-bpirouter-offload-disabled $(1)/etc/uci-defaults/
 	$(INSTALL_BIN) ./files/etc/uci-defaults/99-bpirouter-defaults $(1)/etc/uci-defaults/
+	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
+	$(INSTALL_DATA) ./files/etc/hotplug.d/iface/17-bpirouter-dns $(1)/etc/hotplug.d/iface/
 	$(INSTALL_DIR) $(1)/usr/libexec
 	$(INSTALL_BIN) ./files/usr/libexec/bpirouter-factory-reset-button $(1)/usr/libexec/
 	$(INSTALL_BIN) ./files/usr/libexec/bpirouter-ipsec-ipv4 $(1)/usr/libexec/

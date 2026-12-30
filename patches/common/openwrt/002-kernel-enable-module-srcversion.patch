@@ -1,11 +1,8 @@
 Enable source-version metadata for every loadable kernel module.
 
-Formal on-device acceptance compares a loaded key module with the packaged
-.ko through the kernel-generated srcversion. OpenWrt leaves that metadata off
-by default, so a healthy loaded module has neither a modinfo srcversion nor a
-/sys/module/<name>/srcversion identity and the fail-closed verifier must reject
-it. This is a common kernel contract because the same acceptance bundle runs
-on all six supported boards.
+OpenWrt leaves the kernel-generated srcversion off by default, so a loaded
+module has neither a modinfo srcversion nor a /sys/module/<name>/srcversion
+identity. With it, a loaded module can be matched to its packaged .ko.
 
 diff --git a/target/linux/generic/config-6.12 b/target/linux/generic/config-6.12
 --- a/target/linux/generic/config-6.12

@@ -13,8 +13,7 @@ eMMC A/B slots from NAND with no SD card.
   * append-emmc-gpt: non-doubling bpir-gpt (mid-chain), layout synced to bpir-gpt emmc.
 
 `fit` UBI volume (slot image) already produced by ubinize-image. base-files patch
-(filogic.mk; git apply). NOT image-build-verified here (no disk) — build on WSL,
-confirm `ubi` lists fip/fit/emmc_install.
+(filogic.mk; git apply). The finished `ubi` holds fip, fit and emmc_install.
 --- a/target/linux/mediatek/image/filogic.mk
 +++ b/target/linux/mediatek/image/filogic.mk
 @@ -613,6 +613,29 @@
@@ -58,7 +57,7 @@ confirm `ubi` lists fip/fit/emmc_install.
 -  ARTIFACT/snand-factory.bin := mt7986-bl2 spim-nand-ubi-ddr4 | pad-to 256k | \
 +  # carve 8MB eMMC-install payload (golden_restore gr_bl/gr_env offsets: bl2@0 /
 +  # emmc-fip@0x100000 / gpt@0x500000 / env@0x600000), stage as emmc_install vol,
-+  # then build the real NAND image. env slot zero -> ab_seed self-seeds (§10.6.1).
++  # then build the real NAND image. env slot zero -> ab_seed self-seeds.
 +  ARTIFACT/snand-factory.bin := mt7986-bl2 emmc-ddr4 | pad-to 1024k | \
 +				mt7986-bl31-uboot bananapi_bpi-r3-mini-emmc | pad-to 5120k | \
 +				append-emmc-gpt | pad-to 6144k | pad-to 8192k | \

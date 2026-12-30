@@ -1,13 +1,10 @@
-r4-pro: add the pwm-fan the board actually has, with cooling maps.
+r4-pro: add the pwm-fan, with cooling maps.
 
 BPI-R4Pro-V10 carries two populated 4-pin fan headers (CN36/CN38, "KK 254 PIN1R
 FOR FAN": 12V, GND, PWM, TACH) driven from GPIO57_PWMD0 through R895 0R, and the
-enclosure fan plugs into one of them. The DTS brought up in 990 declared no fan
-and did not enable the PWM controller at all, so /sys/class/pwm was empty, no
-cooling_device existed, and the thermal framework had no way to regulate that
-fan -- it just ran at whatever the header defaults to. network.get_resources
-correspondingly reported the board as fanless, which was accurate but only
-because the software could not see the hardware.
+enclosure fan plugs into one of them. Without a fan node and an enabled PWM
+controller there is no cooling_device, and the thermal framework cannot
+regulate the fan.
 
 The wiring is specified in BPI-R4Pro-V10-SCH-20250806 sheet CM19.
 
@@ -16,9 +13,7 @@ pwm-fans are inverted, so cooling-levels rise with duty. Channel, period and the
 115/85/40C active trips mirror what OpenWrt already ships for the MT7988A r4
 (patches-6.12/180), since it is the same SoC and the same PWM channel 0.
 
-The headers also carry TACH. Wiring that up would make r4-pro the first board in
-this product able to populate fan_rpm, but it needs the tach GPIO's interrupt
-mapping; left for a follow-up rather than guessed at here.
+The headers also carry TACH, which is not used.
 
 --- a/arch/arm64/boot/dts/mediatek/mt7988a-bananapi-bpi-r4-pro-8x.dts
 +++ b/arch/arm64/boot/dts/mediatek/mt7988a-bananapi-bpi-r4-pro-8x.dts

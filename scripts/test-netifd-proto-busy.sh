@@ -61,7 +61,7 @@ grep -Fq '+	bool (*busy)(struct interface_proto_state *);' "$patch_file"
 "$scratch_dir/check"
 
 # Execute the shipped lifetime helper with real child processes. The negative
-# control uses the former direct-script execution and must leave an orphan.
+# control uses the unpatched direct-script execution and must leave an orphan.
 mkdir -p "$scratch_dir/dev" "$scratch_dir/sys/class/tty/ttyUSB0" \
 	"$scratch_dir/sys/class/tty/ttyUSB1" "$scratch_dir/sys/class/usbmisc/cdc-wdm0" \
 	"$scratch_dir/sys/devices/2-1.1/2-1.1:1.0" "$scratch_dir/sys/devices/2-1.2/2-1.2:1.0"
@@ -83,7 +83,7 @@ set -- "-DMODEM_SYSFS=\"$scratch_dir/sys\"" "-DMODEM_LOCK_ROOT=\"$scratch_dir/lo
 	-DBPIR_TEST_UNSUPERVISED -I"$scratch_dir" \
 	"$@" "$BUILD_DIR/scripts/tests/netifd-proto-script.c" -o "$scratch_dir/old-check"
 if "$scratch_dir/old-check" >"$scratch_dir/old-check.log" 2>&1; then
-	echo "protocol script test failed to detect the former orphan lifetime" >&2
+	echo "protocol script test failed to detect the unpatched orphan lifetime" >&2
 	exit 1
 fi
 grep -Fq 'orphan: owner_reaped=1 command_gone=0' "$scratch_dir/old-check.log"

@@ -1,14 +1,14 @@
 #!/bin/bash
-# Post-build FR-1 physical-entrypoint payload gate.
+# Post-build payload gate for the physical factory-reset entry point.
 set -euo pipefail
 
 ROOT=${1:-}
-fail() { echo "FAIL: FR-1 rootfs: $*" >&2; exit 1; }
+fail() { echo "FAIL: factory-reset rootfs: $*" >&2; exit 1; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || fail "target rootfs is required"
 
 check_button_behavior() {
 	local source=$1 tmp harness fakebin events console real_grep
-	tmp=$(mktemp -d -t bpir-fr1-button-XXXXXX)
+	tmp=$(mktemp -d -t bpir-factory-reset-button-XXXXXX)
 	trap 'rm -rf "$tmp"' RETURN
 	harness="$tmp/reset"
 	fakebin="$tmp/bin"
@@ -93,4 +93,4 @@ grep -aFq 'physical factory reset accepted; supervised reboot handoff pending' "
 	fail "installed apid does not contain the shared physical reset handler"
 check_button_behavior "$button"
 
-echo "PASS: FR-1 rootfs reset-button timing delegates only long press to the shared apid transaction"
+echo "PASS: factory-reset rootfs reset-button timing delegates only long press to the shared apid transaction"

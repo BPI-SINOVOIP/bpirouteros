@@ -3,7 +3,8 @@
 # prepare.sh — Prepare OpenWrt build environment
 # Usage: ./scripts/prepare.sh [--board <board>]
 #        [--release-lock <file>]
-#   --board: bpi-r4 (default), bpi-r4-lite, bpi-r4-pro, bpi-r3, bpi-r3-mini, openwrt-one
+#   --board: bpi-r4 (default), bpi-r4-lite, bpi-r4-mini, bpi-r4-pro (8X), bpi-r4-pro-4e,
+#            bpi-r3, bpi-r3-mini, openwrt-one
 set -eo pipefail
 
 # WSL: drop /mnt/c/* PATH entries — Windows paths with spaces break
@@ -90,24 +91,15 @@ if [ -n "$LOCKF" ]; then
 fi
 board_init "$BOARD"
 
-# A board whose identity is frozen but whose implementation is not cannot produce
-# this output. Refuse by name so the message points at the missing build prerequisites
-# instead of surfacing later as an absent config or an empty file contract.
-[ "$BOARD_IMPLEMENTED" = yes ] || fail "board $BOARD is a frozen identity without build admission yet; source inputs alone do not satisfy the build gate"
+# Refuse a board without build support by name instead of failing later.
+[ "$BOARD_IMPLEMENTED" = yes ] || fail "board $BOARD is not supported by this release"
 case " $PLANNED_BOARDS " in
     *" $BOARD "*) fail "board $BOARD is not admitted by the selected release" ;;
 esac
 
 # ── Refuse a board this tree cannot finish ──
-# The lock names the boards that need an input we may not redistribute. Until
-# now that was written into the published README and nowhere else, so a customer
-# on such a board got a normal-looking prepare and a build that died much later
-# on a missing firmware file.
-#
-# The test is whether the input is actually absent, not merely that the board is
-# listed: in our own workspace the blob is present and only its redistribution
-# is unsettled, and refusing to build here would stop the builds that produce
-# the release.
+# The lock names the boards that need an input we may not redistribute. Stop
+# early if that input is absent, rather than midway through the build.
 LOCKF_EARLY="$(find_lock)"
 if [ -f "$LOCKF_EARLY" ]; then
     MISSING=$(python3 -c "
@@ -255,6 +247,12 @@ apply_patches() {
         openwrt|base-files)
             step "Applying $type patches from $src_dir ..."
             for patch in "$src_dir"/*.patch; do
+                # The standalone OpenWrt build has no product password gate.
+                if [ "$UI_MODE" = none ]; then
+                    case "${patch##*/}" in
+                        011-local-admin-startup.patch|012-dropbear-login-limit.patch|013-uhttpd-login-source.patch) continue ;;
+                    esac
+                fi
                 if git apply --check "$patch" 2>/dev/null; then
                     git apply "$patch" && echo "  + $(basename "$patch")"
                 elif git apply --reverse --check "$patch" 2>/dev/null; then
@@ -270,18 +268,28 @@ apply_patches() {
             done
             ok "$type patches applied"
             ;;
-        packages)
-            step "Applying packages-feed patches from $src_dir ..."
+        packages|luci)
+            step "Applying $type-feed patches from $src_dir ..."
+            local feed="$WORK_DIR/feeds/$type"
+            if [ "$type" = packages ]; then
+                bpir_unapply_legacy_packages "$feed" || fail "cannot migrate previous packages patches"
+            fi
             for patch in "$src_dir"/*.patch; do
-                if git -C "$WORK_DIR/feeds/packages" apply --check "$patch" 2>/dev/null; then
-                    git -C "$WORK_DIR/feeds/packages" apply "$patch" && echo "  + $(basename "$patch")"
-                elif git -C "$WORK_DIR/feeds/packages" apply --reverse --check "$patch" 2>/dev/null; then
+                if [ "$type" = luci ] && [ "$UI_MODE" = none ]; then
+                    if git -C "$feed" apply --reverse --check "$patch" 2>/dev/null; then
+                        git -C "$feed" apply --reverse "$patch"
+                    else
+                        git -C "$feed" apply --check "$patch" || fail "unexpected LuCI dispatcher"
+                    fi
+                elif git -C "$feed" apply --check "$patch" 2>/dev/null; then
+                    git -C "$feed" apply "$patch" && echo "  + $(basename "$patch")"
+                elif git -C "$feed" apply --reverse --check "$patch" 2>/dev/null; then
                     echo "  = already applied: $(basename "$patch")"
                 else
-                    fail "packages-feed patch does NOT apply (conflict): $(basename "$patch") — fix before building"
+                    fail "$type-feed patch does NOT apply (conflict): $(basename "$patch") — fix before building"
                 fi
             done
-            ok "Packages-feed patches applied"
+            ok "$type-feed patches checked"
             ;;
     esac
 }
@@ -314,22 +322,14 @@ apply_patches "$BUILD_DIR/patches/$BOARD/base-files" base-files
 
 # No firmware is injected into the kernel image.
 #
-# There used to be a step here that copied patches/<board>/firmware/* into the
-# kernel files overlay so CONFIG_EXTRA_FIRMWARE would link it into vmlinux. It
-# existed for one blob on one board -- the AS21xxx PHY firmware on r4-pro -- and
-# that blob may not be shipped that way: AEONSEMI grants redistribution "but not
-# as part of the Linux kernel".
-#
-# The firmware now reaches the device as an ordinary rootfs file through the
-# aeonsemi-as21xxx-firmware package. The AS21xxx module is loaded from rootfs;
+# The AS21xxx PHY firmware on r4-pro may not be linked into vmlinux: AEONSEMI
+# grants redistribution "but not as part of the Linux kernel". It reaches the
+# device as an ordinary rootfs file through the aeonsemi-as21xxx-firmware
+# package. The AS21xxx module is loaded from rootfs;
 # /etc/init.d/bpirouter-as21xxx-fw replaces any early generic PHY binding and
-# only then loads the non-autoloaded MxL module (patches 463/469). Leaving a
-# working injection path behind with a comment saying not to use it is weaker
-# than not having one: the next person wanting a faster boot would find it and
-# use it.
+# only then loads the non-autoloaded MxL module (patches 463/469).
 #
-# Any previously injected blob is cleared, so a tree prepared before this change
-# does not keep one.
+# Any blob left in the kernel files overlay is cleared.
 rm -rf "$WORK_DIR/target/linux/mediatek/files-6.12/firmware"
 
 # ── 3b. Re-apply changed kernel patches ──
@@ -360,6 +360,7 @@ step "Configuring feeds..."
 cp "$BUILD_DIR/feeds.conf" "$WORK_DIR/feeds.conf"
 ./scripts/feeds update -a
 apply_patches "$BUILD_DIR/patches/common/packages" packages
+apply_patches "$BUILD_DIR/patches/common/luci" luci
 ./scripts/feeds install -a
 ok "Feeds installed"
 
@@ -393,10 +394,7 @@ if [ -f "$CONFIG_FILE" ]; then
   Expected $LOCKF, or set BPIR_RELEASE_LOCK.
   The expected hash must come from a frozen lock; a hash supplied alongside the
   artifact proves nothing, since whoever replaces one replaces the other."
-        # The same verification the publish path runs. A lock that no longer
-        # describes this tree supplies hashes for a different release, and
-        # accepting it here would give the customer build a weaker standard
-        # than the one we hold ourselves to.
+        # Verify that the lock still describes this tree before using its hashes.
         "$SCRIPT_DIR/check-release-lock.sh" --scope tree "$LOCKF" || exit 1
         # Freeze the exact package bytes consumed by staging. The caller's path
         # may be replaced concurrently; hashing it again later could otherwise
@@ -447,8 +445,4 @@ PREPARE_INPUT_SHA=$("$SCRIPT_DIR/release-build-provenance.py" prepare-input-id \
 
 echo ""
 ok "OpenWrt build environment ready! (board=$BOARD)"
-echo "  Next steps:"
-echo "    cd $WORK_DIR"
-echo "    make menuconfig    # (optional) fine-tune configuration"
-echo "    make download -j\$(nproc)"
-echo "    make -j\$(nproc)"
+echo "  Next step: ./scripts/build-full.sh --board $BOARD"

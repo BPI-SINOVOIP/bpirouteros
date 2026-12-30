@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copyright (C) 2026 Ning <mimallaus@gmail.com>
-# Product v1.5 forbids both nftables flow-offload tiers. This script owns only
+# The product forbids both nftables flow-offload tiers. This script owns only
 # the two options below; every other firewall option and section is preserved.
 
 UCI=${BPIR_UCI_BIN:-uci}

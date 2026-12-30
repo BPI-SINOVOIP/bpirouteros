@@ -6,13 +6,14 @@ DTBBASE=mt7988a-bananapi-bpi-r4-pro-4e                      # config-/overlay ba
 IMGPREFIX=openwrt-mediatek-filogic-bananapi_bpi-r4-pro-4e   # bootfile prefix (underscore form)
 DEFENV_BASE=bananapi_bpi-r4-pro-4e                          # defenvs/<DEFENV_BASE>_<medium>_env
 MEDIA="emmc sdmmc snand"                                    # media this board generates
-BOOTLED_PWR=act                                    # u-boot LED label (shared schematic; 4E hardware verification pending)
+BOOTLED_PWR=act                                    # u-boot LED label
 BOOTLED_REC=err                                     # u-boot LED label (non-fatal warning if absent)
 BOOTCONF_EXTRA=                                             # no extra DT overlay
 # err/act system LEDs (pca9555). Writing flash = both on; fault = err on.
 LED_WRITING='led act on ; led err on ; '   # prepend: lit while writing NAND/eMMC
 PROV_DONE=' ; if test $? = 0 ; then led act off ; led err off ; else led act off ; led err on ; fi'  # success: both off; fail: err red
 LED_FAULT='led err on ; '                  # prepend: A/B fallback fault -> err
+GR_FAILED='led act off ; led err on ; '   # golden restore failed: the failed-install LED state
 # Read only this medium's environment. Derived values are recomputed before
 # each bootm; never saveenv or rewrite the user's selector during boot.
 BOOTM_PREPARE='run r4pro_4e_select_wan && '

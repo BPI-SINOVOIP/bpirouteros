@@ -67,7 +67,7 @@ for medium in ['emmc', 'sdmmc', 'snand']:
     assert env['preboot'] == 'run r4pro_8x_select_media'
     for name in ['r4pro_8x_select_media', 'r4pro_8x_select_wan', 'r4pro_8x_select_lan']:
         assert not re.search(r'\b(saveenv|env save|mmc|ubi|mtd|reset)\b', env[name]), name
-        # Stay within the selector length already proven on the 4E.
+        # Stay within the selector length used on the 4E.
         assert len(env[name]) <= 575, (name, len(env[name]))
     boot_commands = [key for key, value in env.items() if re.search(r'\bbootm\b', value)]
     assert {'boot_production', 'boot_tftp_production'} <= set(boot_commands)

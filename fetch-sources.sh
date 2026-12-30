@@ -19,10 +19,7 @@ fi
 # feeds.conf in the OpenWrt tree pins every feed to an exact commit, and
 # prepare.sh points the bpirouter feed at ./feeds/bpirouter.
 echo
-# A UI mode is mandatory -- prepare.sh refuses without one, on purpose, because
-# an image silently missing its management interface looks fine until it is
-# flashed. Printing the bare command sent the customer straight into that
-# refusal, one line after this script told them it had succeeded.
+# A UI mode is mandatory for prepare.sh.
 echo "Next:"
 echo "  ./scripts/prepare.sh --board <board> --ui-artifact ./proprietary-artifacts/bpirouter-ui.apk"
 echo

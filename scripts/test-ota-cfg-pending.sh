@@ -74,8 +74,8 @@ for board in bpi-r3 bpi-r3-mini bpi-r4 bpi-r4-lite bpi-r4-pro openwrt-one; do
 done
 
 r3mini="$BUILD_DIR/patches/bpi-r3-mini/uboot/z06-bpirouter-defenv-emmc.patch"
-grep -Fq '+golden_restore=echo "*** GOLDEN RESTORE from NAND ***" ; mmc dev 0 && mmc bootbus 0 0 0 0 && ubi part ubi && run gr_bl && run gr_en8811h && run gr_env && run gr_slots' "$r3mini"
+grep -Fq '+golden_restore=echo "*** GOLDEN RESTORE from NAND ***" ; if mmc dev 0 && mmc bootbus 0 0 0 0 && ubi part ubi && run gr_bl && run gr_en8811h && run gr_env && run gr_slots' "$r3mini"
 grep -Fq '+gr_en8811h=ubi read $loadaddr en8811h-fw && setenv fileaddr $loadaddr && run emmc_write_en8811h_fw' "$r3mini"
-grep -Fq '+emmc_write_en8811h_fw=mmc partconf 0 1 2 2 && mmc erase 0x0 0x120 && mmc write $fileaddr 0x0 0x120 ; mmc partconf 0 1 1 0' "$r3mini"
+grep -Fq '+emmc_write_en8811h_fw=if mmc partconf 0 1 2 2 && mmc erase 0x0 0x120 && mmc write $fileaddr 0x0 0x120 && setexpr verifyaddr $fileaddr + 0x4000000 && mmc read $verifyaddr 0x0 0x120 && cmp.b $fileaddr $verifyaddr 0x24000 ; then mmc partconf 0 1 1 0 ; else mmc partconf 0 1 1 0 ; false ; fi' "$r3mini"
 
 echo "OTA cfg_pending rollback tests: PASS"

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Post-build gate for the checks that hold for every image, with or without the
 # proprietary UI package: the kernel modules users rely on, the apk repository
-# list, and the boot-time IPsec IPv4 restriction (KI-10) from bpirouter-base.
+# list, and the boot-time IPsec IPv4 restriction from bpirouter-base.
 #
 # check-rootfs-integrity.sh runs this first; build-full.sh runs it on its own
 # for an image built without the UI, where the full gate has no payload to check.
@@ -14,12 +14,12 @@ fail() { echo "FAIL: rootfs base: $*" >&2; exit 1; }
 
 has_module() { find "$ROOT/lib/modules" -type f -name "$1.ko*" -print -quit 2>/dev/null | grep -q .; }
 
-# Kernel modules shipped for user-installed software (v1.6.1). The kernel is
+# Kernel modules shipped for user-installed software. The kernel is
 # built here, so users cannot add official kmod packages themselves.
 for module in nft_tproxy nft_socket usb-storage uas exfat ntfs3 nf_conntrack_netlink r8152 ax88179_178a ftdi_sio cp210x ch341 pl2303 cdc-acm zram; do
 	has_module "$module" || fail "user kernel module $module.ko is absent"
 done
-# ipheth would let the uplink classifier adopt an iPhone on an unverified path;
+# ipheth would let the uplink classifier adopt an iPhone, which is unsupported;
 # br_netfilter would pass bridged traffic through the IP firewall.
 for module in ipheth br_netfilter; do
 	! has_module "$module" || fail "forbidden kernel module $module.ko is present"
@@ -32,6 +32,9 @@ if [ -e "$distfeeds" ]; then
 	! grep -Fq '/bpirouter/packages.adb' "$distfeeds" ||
 		fail "apk repository list names the unpublished bpirouter feed"
 fi
+
+# After a multi-WAN switch dnsmasq must be told to pick its servers again.
+[ -s "$ROOT/etc/hotplug.d/iface/17-bpirouter-dns" ] || fail "missing /etc/hotplug.d/iface/17-bpirouter-dns"
 
 # The IPsec IPv4 restriction runs at boot, before the firewall (19).
 ipsec_init=$ROOT/etc/init.d/bpirouter-ipsec-ipv4

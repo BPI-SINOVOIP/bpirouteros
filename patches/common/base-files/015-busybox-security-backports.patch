@@ -1,0 +1,1239 @@
+diff --git a/package/utils/busybox/patches/004-archival-disallow-path-traversals-CVE-2023-39810.patch b/package/utils/busybox/patches/004-archival-disallow-path-traversals-CVE-2023-39810.patch
+new file mode 100644
+index 0000000..66d757d
+--- /dev/null
++++ b/package/utils/busybox/patches/004-archival-disallow-path-traversals-CVE-2023-39810.patch
+@@ -0,0 +1,122 @@
++From 9a8796436b9b0641e13480811902ea2ac57881d3 Mon Sep 17 00:00:00 2001
++From: Denys Vlasenko <vda.linux@googlemail.com>
++Date: Wed, 2 Oct 2024 10:12:05 +0200
++Subject: [PATCH] archival: disallow path traversals (CVE-2023-39810)
++
++Create new configure option for archival/libarchive based extractions to
++disallow path traversals.
++As this is a paranoid option and might introduce backward
++incompatibility, default it to no.
++
++Fixes: CVE-2023-39810
++
++Based on the patch by Peter Kaestle <peter.kaestle@nokia.com>
++
++function                                             old     new   delta
++data_extract_all                                     921     945     +24
++strip_unsafe_prefix                                  101     102      +1
++------------------------------------------------------------------------------
++(add/remove: 0/0 grow/shrink: 2/0 up/down: 25/0)               Total: 25 bytes
++
++Signed-off-by: Denys Vlasenko <vda.linux@googlemail.com>
++---
++ archival/Config.src                        | 11 +++++++++++
++ archival/libarchive/data_extract_all.c     |  8 ++++++++
++ archival/libarchive/unsafe_prefix.c        |  6 +++++-
++ scripts/kconfig/lxdialog/check-lxdialog.sh |  2 +-
++ testsuite/cpio.tests                       | 23 ++++++++++++++++++++++
++ 5 files changed, 48 insertions(+), 2 deletions(-)
++
++--- a/archival/Config.src
+++++ b/archival/Config.src
++@@ -35,4 +35,15 @@ config FEATURE_LZMA_FAST
++ 	This option reduces decompression time by about 25% at the cost of
++ 	a 1K bigger binary.
++ 
+++config FEATURE_PATH_TRAVERSAL_PROTECTION
+++	bool "Prevent extraction of filenames with /../ path component"
+++	default n
+++	help
+++	busybox tar and unzip remove "PREFIX/../" (if it exists)
+++	from extracted names.
+++	This option enables this behavior for all other unpacking applets,
+++	such as cpio, ar, rpm.
+++	GNU cpio 2.15 has NO such sanity check.
+++# try other archivers and document their behavior?
+++
++ endmenu
++--- a/archival/libarchive/data_extract_all.c
+++++ b/archival/libarchive/data_extract_all.c
++@@ -65,6 +65,14 @@ void FAST_FUNC data_extract_all(archive_
++ 		} while (--n != 0);
++ 	}
++ #endif
+++#if ENABLE_FEATURE_PATH_TRAVERSAL_PROTECTION
+++	/* Strip leading "/" and up to last "/../" path component */
+++	dst_name = (char *)strip_unsafe_prefix(dst_name);
+++#endif
+++// ^^^ This may be a problem if some applets do need to extract absolute names.
+++// (Probably will need to invent ARCHIVE_ALLOW_UNSAFE_NAME flag).
+++// You might think that rpm needs it, but in my tests rpm's internal cpio
+++// archive has names like "./usr/bin/FOO", not "/usr/bin/FOO".
++ 
++ 	if (archive_handle->ah_flags & ARCHIVE_CREATE_LEADING_DIRS) {
++ 		char *slash = strrchr(dst_name, '/');
++--- a/archival/libarchive/unsafe_prefix.c
+++++ b/archival/libarchive/unsafe_prefix.c
++@@ -14,7 +14,11 @@ const char* FAST_FUNC strip_unsafe_prefi
++ 			cp++;
++ 			continue;
++ 		}
++-		if (is_prefixed_with(cp, "/../"+1)) {
+++		/* We are called lots of times.
+++		 * is_prefixed_with(cp, "../") is slower than open-coding it,
+++		 * with minimal code growth (~few bytes).
+++		 */
+++		if (cp[0] == '.' && cp[1] == '.' && cp[2] == '/') {
++ 			cp += 3;
++ 			continue;
++ 		}
++--- a/scripts/kconfig/lxdialog/check-lxdialog.sh
+++++ b/scripts/kconfig/lxdialog/check-lxdialog.sh
++@@ -47,7 +47,7 @@ trap "rm -f $tmp" 0 1 2 3 15
++ check() {
++         $cc -x c - -o $tmp 2>/dev/null <<'EOF'
++ #include CURSES_LOC
++-main() {}
+++int main() { return 0; }
++ EOF
++ 	if [ $? != 0 ]; then
++ 	    echo " *** Unable to find the ncurses libraries or the"       1>&2
++--- a/testsuite/cpio.tests
+++++ b/testsuite/cpio.tests
++@@ -154,6 +154,29 @@ testing "cpio -R with extract" \
++ " "" ""
++ SKIP=
++ 
+++# Create an archive containing a file with "../dont_write" filename.
+++# See that it will not be allowed to unpack.
+++# NB: GNU cpio 2.15 DOES NOT do such checks.
+++optional FEATURE_PATH_TRAVERSAL_PROTECTION
+++rm -rf cpio.testdir
+++mkdir -p cpio.testdir/prepare/inner
+++echo "file outside of destination was written" > cpio.testdir/prepare/dont_write
+++echo "data" > cpio.testdir/prepare/inner/to_extract
+++mkdir -p cpio.testdir/extract
+++testing "cpio extract file outside of destination" "\
+++(cd cpio.testdir/prepare/inner && echo -e '../dont_write\nto_extract' | cpio -o -H newc) | (cd cpio.testdir/extract && cpio -vi 2>&1)
+++echo \$?
+++ls cpio.testdir/dont_write 2>&1" \
+++"\
+++cpio: removing leading '../' from member names
+++../dont_write
+++to_extract
+++1 blocks
+++0
+++ls: cpio.testdir/dont_write: No such file or directory
+++" "" ""
+++SKIP=
+++
++ # Clean up
++ rm -rf cpio.testdir cpio.testdir2 2>/dev/null
++ 
+diff --git a/package/utils/busybox/patches/005-tar-strip-unsafe-hardlink-components-GNU-tar-does-the.patch b/package/utils/busybox/patches/005-tar-strip-unsafe-hardlink-components-GNU-tar-does-the.patch
+new file mode 100644
+index 0000000..9085538
+--- /dev/null
++++ b/package/utils/busybox/patches/005-tar-strip-unsafe-hardlink-components-GNU-tar-does-the.patch
+@@ -0,0 +1,177 @@
++From 3fb6b31c716669e12f75a2accd31bb7685b1a1cb Mon Sep 17 00:00:00 2001
++From: Denys Vlasenko <vda.linux@googlemail.com>
++Date: Thu, 29 Jan 2026 11:48:02 +0100
++Subject: [PATCH] tar: strip unsafe hardlink components - GNU tar does the same
++
++Defends against files like these (python reproducer):
++
++import tarfile
++ti = tarfile.TarInfo("leak_hosts")
++ti.type = tarfile.LNKTYPE
++ti.linkname = "/etc/hosts"  # or "../etc/hosts" or ".."
++ti.size = 0
++with tarfile.open("/tmp/hardlink.tar", "w") as t:
++	t.addfile(ti)
++
++function                                             old     new   delta
++skip_unsafe_prefix                                     -     127    +127
++get_header_tar                                      1752    1754      +2
++.rodata                                           106861  106856      -5
++unzip_main                                          2715    2706      -9
++strip_unsafe_prefix                                  102      18     -84
++------------------------------------------------------------------------------
++(add/remove: 1/0 grow/shrink: 1/3 up/down: 129/-98)            Total: 31 bytes
++
++Signed-off-by: Denys Vlasenko <vda.linux@googlemail.com>
++[drop the networking/httpd_ratelimit_cgi.c hunk, the file is not in 1.37.0]
++---
++ archival/libarchive/data_extract_all.c      |  7 +++--
++ archival/libarchive/get_header_tar.c        | 11 ++++++--
++ archival/libarchive/unsafe_prefix.c         | 30 +++++++++++++++++----
++ archival/libarchive/unsafe_symlink_target.c |  1 +
++ archival/tar.c                              |  2 +-
++ archival/unzip.c                            |  2 +-
++ include/bb_archive.h                        |  3 ++-
++ 7 files changed, 42 insertions(+), 14 deletions(-)
++
++--- a/archival/libarchive/data_extract_all.c
+++++ b/archival/libarchive/data_extract_all.c
++@@ -66,8 +66,8 @@ void FAST_FUNC data_extract_all(archive_
++ 	}
++ #endif
++ #if ENABLE_FEATURE_PATH_TRAVERSAL_PROTECTION
++-	/* Strip leading "/" and up to last "/../" path component */
++-	dst_name = (char *)strip_unsafe_prefix(dst_name);
+++	/* Skip leading "/" and past last ".." path component */
+++	dst_name = (char *)skip_unsafe_prefix(dst_name);
++ #endif
++ // ^^^ This may be a problem if some applets do need to extract absolute names.
++ // (Probably will need to invent ARCHIVE_ALLOW_UNSAFE_NAME flag).
++@@ -185,8 +185,7 @@ void FAST_FUNC data_extract_all(archive_
++ 
++ 		/* To avoid a directory traversal attack via symlinks,
++ 		 * do not restore symlinks with ".." components
++-		 * or symlinks starting with "/", unless a magic
++-		 * envvar is set.
+++		 * or symlinks starting with "/"
++ 		 *
++ 		 * For example, consider a .tar created via:
++ 		 *  $ tar cvf bug.tar anything.txt
++--- a/archival/libarchive/get_header_tar.c
+++++ b/archival/libarchive/get_header_tar.c
++@@ -454,8 +454,15 @@ char FAST_FUNC get_header_tar(archive_ha
++ #endif
++ 
++ 	/* Everything up to and including last ".." component is stripped */
++-	overlapping_strcpy(file_header->name, strip_unsafe_prefix(file_header->name));
++-//TODO: do the same for file_header->link_target?
+++	strip_unsafe_prefix(file_header->name);
+++	if (file_header->link_target) {
+++		/* GNU tar 1.34 examples:
+++		 * tar: Removing leading '/' from hard link targets
+++		 * tar: Removing leading '../' from hard link targets
+++		 * tar: Removing leading 'etc/../' from hard link targets
+++		 */
+++		strip_unsafe_prefix(file_header->link_target);
+++	}
++ 
++ 	/* Strip trailing '/' in directories */
++ 	/* Must be done after mode is set as '/' is used to check if it's a directory */
++--- a/archival/libarchive/unsafe_prefix.c
+++++ b/archival/libarchive/unsafe_prefix.c
++@@ -5,11 +5,11 @@
++ #include "libbb.h"
++ #include "bb_archive.h"
++ 
++-const char* FAST_FUNC strip_unsafe_prefix(const char *str)
+++const char* FAST_FUNC skip_unsafe_prefix(const char *str)
++ {
++ 	const char *cp = str;
++ 	while (1) {
++-		char *cp2;
+++		const char *cp2;
++ 		if (*cp == '/') {
++ 			cp++;
++ 			continue;
++@@ -22,10 +22,25 @@ const char* FAST_FUNC strip_unsafe_prefi
++ 			cp += 3;
++ 			continue;
++ 		}
++-		cp2 = strstr(cp, "/../");
+++		cp2 = cp;
+++ find_dotdot:
+++		cp2 = strstr(cp2, "/..");
++ 		if (!cp2)
++-			break;
++-		cp = cp2 + 4;
+++			break; /* No (more) malicious components */
+++
+++		/* We found "/..something" */
+++		cp2 += 3;
+++		if (*cp2 != '/') {
+++			if (*cp2 == '\0') {
+++				/* Trailing "/..": malicious, return "" */
+++				/* (causes harmless errors trying to create or hardlink a file named "") */
+++				return cp2;
+++			}
+++			/* "/..name" is not malicious, look for next "/.." */
+++			goto find_dotdot;
+++		}
+++		/* Found "/../": malicious, advance past it */
+++		cp = cp2 + 1;
++ 	}
++ 	if (cp != str) {
++ 		static smallint warned = 0;
++@@ -37,3 +52,8 @@ const char* FAST_FUNC strip_unsafe_prefi
++ 	}
++ 	return cp;
++ }
+++
+++void FAST_FUNC strip_unsafe_prefix(char *str)
+++{
+++	overlapping_strcpy(str, skip_unsafe_prefix(str));
+++}
++--- a/archival/libarchive/unsafe_symlink_target.c
+++++ b/archival/libarchive/unsafe_symlink_target.c
++@@ -36,6 +36,7 @@ void FAST_FUNC create_links_from_list(ll
++ 				*list->data ? "hard" : "sym",
++ 				list->data + 1, target
++ 			);
+++			/* Note: GNU tar 1.34 errors out only _after_ all links are (attempted to be) created */
++ 		}
++ 		list = list->link;
++ 	}
++--- a/archival/tar.c
+++++ b/archival/tar.c
++@@ -475,7 +475,7 @@ static int FAST_FUNC writeFileToTarball(
++ 	DBG("writeFileToTarball('%s')", fileName);
++ 
++ 	/* Strip leading '/' and such (must be before memorizing hardlink's name) */
++-	header_name = strip_unsafe_prefix(fileName);
+++	header_name = skip_unsafe_prefix(fileName);
++ 
++ 	if (header_name[0] == '\0')
++ 		return TRUE;
++--- a/archival/unzip.c
+++++ b/archival/unzip.c
++@@ -860,7 +860,7 @@ int unzip_main(int argc, char **argv)
++ 
++ 		/* Guard against "/abspath", "/../" and similar attacks */
++ // NB: UnZip 6.00 has option -: to disable this
++-		overlapping_strcpy(dst_fn, strip_unsafe_prefix(dst_fn));
+++		strip_unsafe_prefix(dst_fn);
++ 
++ 		/* Filter zip entries */
++ 		if (find_list_entry(zreject, dst_fn)
++--- a/include/bb_archive.h
+++++ b/include/bb_archive.h
++@@ -202,7 +202,8 @@ char get_header_tar_xz(archive_handle_t
++ void seek_by_jump(int fd, off_t amount) FAST_FUNC;
++ void seek_by_read(int fd, off_t amount) FAST_FUNC;
++ 
++-const char *strip_unsafe_prefix(const char *str) FAST_FUNC;
+++const char *skip_unsafe_prefix(const char *str) FAST_FUNC;
+++void strip_unsafe_prefix(char *str) FAST_FUNC;
++ void create_or_remember_link(llist_t **link_placeholders,
++ 		const char *target,
++ 		const char *linkname,
+diff --git a/package/utils/busybox/patches/006-tar-only-strip-unsafe-components-from-hardlinks-not-sy.patch b/package/utils/busybox/patches/006-tar-only-strip-unsafe-components-from-hardlinks-not-sy.patch
+new file mode 100644
+index 0000000..61cc4a1
+--- /dev/null
++++ b/package/utils/busybox/patches/006-tar-only-strip-unsafe-components-from-hardlinks-not-sy.patch
+@@ -0,0 +1,27 @@
++From 599f5dd8fac390c18b79cba4c14c334957605dae Mon Sep 17 00:00:00 2001
++From: Radoslav Kolev <radoslav.kolev@suse.com>
++Date: Mon, 16 Feb 2026 11:50:04 +0200
++Subject: [PATCH] tar: only strip unsafe components from hardlinks, not
++ symlinks
++
++commit 3fb6b31c7 introduced a check for unsafe components in
++tar archive hardlinks, but it was being applied to symlinks too
++which broke "Symlinks and hardlinks coexist" tar test.
++
++Signed-off-by: Radoslav Kolev <radoslav.kolev@suse.com>
++Signed-off-by: Denys Vlasenko <vda.linux@googlemail.com>
++---
++ archival/libarchive/get_header_tar.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++--- a/archival/libarchive/get_header_tar.c
+++++ b/archival/libarchive/get_header_tar.c
++@@ -455,7 +455,7 @@ char FAST_FUNC get_header_tar(archive_ha
++ 
++ 	/* Everything up to and including last ".." component is stripped */
++ 	strip_unsafe_prefix(file_header->name);
++-	if (file_header->link_target) {
+++	if (file_header->link_target && !S_ISLNK(file_header->mode)) {
++ 		/* GNU tar 1.34 examples:
++ 		 * tar: Removing leading '/' from hard link targets
++ 		 * tar: Removing leading '../' from hard link targets
+diff --git a/package/utils/busybox/patches/007-Fix-undefined-reference-to-skip_unsafe_prefix-build-f.patch b/package/utils/busybox/patches/007-Fix-undefined-reference-to-skip_unsafe_prefix-build-f.patch
+new file mode 100644
+index 0000000..72c0948
+--- /dev/null
++++ b/package/utils/busybox/patches/007-Fix-undefined-reference-to-skip_unsafe_prefix-build-f.patch
+@@ -0,0 +1,48 @@
++From c8eb8614068a662271a5187d4876df1d8439a0ae Mon Sep 17 00:00:00 2001
++From: Denys Vlasenko <vda.linux@googlemail.com>
++Date: Wed, 29 Apr 2026 08:46:56 +0200
++Subject: [PATCH] Fix "undefined reference to 'skip_unsafe_prefix' build
++ failure
++
++Signed-off-by: Denys Vlasenko <vda.linux@googlemail.com>
++[drop the util-linux/fdisk.c hunk, it is unrelated to this fix]
++---
++ archival/libarchive/Kbuild.src | 6 +++---
++ 1 file changed, 3 insertions(+), 3 deletions(-)
++
++--- a/archival/libarchive/Kbuild.src
+++++ b/archival/libarchive/Kbuild.src
++@@ -12,6 +12,7 @@ COMMON_FILES:= \
++ 	data_extract_all.o \
++ 	data_extract_to_stdout.o \
++ \
+++	unsafe_prefix.o \
++ 	unsafe_symlink_target.o \
++ \
++ 	filter_accept_all.o \
++@@ -32,7 +33,6 @@ COMMON_FILES:= \
++ DPKG_FILES:= \
++ 	unpack_ar_archive.o \
++ 	filter_accept_list_reassign.o \
++-	unsafe_prefix.o \
++ 	get_header_ar.o \
++ 	get_header_tar.o \
++ 	get_header_tar_gz.o \
++@@ -47,7 +47,7 @@ lib-$(CONFIG_DPKG_DEB)
++ 
++ lib-$(CONFIG_AR)                        += get_header_ar.o unpack_ar_archive.o
++ lib-$(CONFIG_CPIO)                      += get_header_cpio.o
++-lib-$(CONFIG_TAR)                       += get_header_tar.o unsafe_prefix.o
+++lib-$(CONFIG_TAR)                       += get_header_tar.o
++ lib-$(CONFIG_FEATURE_TAR_TO_COMMAND)    += data_extract_to_command.o
++ lib-$(CONFIG_LZOP)                      += lzo1x_1.o lzo1x_1o.o lzo1x_d.o
++ lib-$(CONFIG_UNLZOP)                    += lzo1x_1.o lzo1x_1o.o lzo1x_d.o
++@@ -67,7 +67,7 @@ lib-$(CONFIG_FEATURE_UNZIP_XZ)
++ # 'gzip -d', gunzip or zcat selects FEATURE_GZIP_DECOMPRESS
++ lib-$(CONFIG_FEATURE_GZIP_DECOMPRESS)   += open_transformer.o decompress_gunzip.o
++ lib-$(CONFIG_UNCOMPRESS)                += open_transformer.o decompress_uncompress.o
++-lib-$(CONFIG_UNZIP)                     += open_transformer.o decompress_gunzip.o unsafe_prefix.o
+++lib-$(CONFIG_UNZIP)                     += open_transformer.o decompress_gunzip.o
++ lib-$(CONFIG_RPM2CPIO)                  += open_transformer.o decompress_gunzip.o get_header_cpio.o
++ lib-$(CONFIG_RPM)                       += open_transformer.o decompress_gunzip.o get_header_cpio.o
++ lib-$(CONFIG_GZIP)                      += open_transformer.o
+diff --git a/package/utils/busybox/patches/008-archival-libarchive-sanitize-filenames-on-output-preve.patch b/package/utils/busybox/patches/008-archival-libarchive-sanitize-filenames-on-output-preve.patch
+new file mode 100644
+index 0000000..d6d1910
+--- /dev/null
++++ b/package/utils/busybox/patches/008-archival-libarchive-sanitize-filenames-on-output-preve.patch
+@@ -0,0 +1,49 @@
++From f5e1bf966b19ea1821f00a8c9ecd7774598689b4 Mon Sep 17 00:00:00 2001
++From: Denys Vlasenko <vda.linux@googlemail.com>
++Date: Wed, 24 Sep 2025 03:28:47 +0200
++Subject: [PATCH] archival/libarchive: sanitize filenames on output (prevent
++ control sequence attacks
++
++This fixes CVE-2025-46394 (terminal escape sequence injection)
++
++Original credit: Ian.Norton at entrust.com
++
++function                                             old     new   delta
++header_list                                            9      15      +6
++header_verbose_list                                  239     244      +5
++------------------------------------------------------------------------------
++(add/remove: 0/0 grow/shrink: 2/0 up/down: 11/0)               Total: 11 bytes
++
++Signed-off-by: Denys Vlasenko <vda.linux@googlemail.com>
++---
++ archival/libarchive/header_list.c         | 2 +-
++ archival/libarchive/header_verbose_list.c | 4 ++--
++ 2 files changed, 3 insertions(+), 3 deletions(-)
++
++--- a/archival/libarchive/header_list.c
+++++ b/archival/libarchive/header_list.c
++@@ -8,5 +8,5 @@
++ void FAST_FUNC header_list(const file_header_t *file_header)
++ {
++ //TODO: cpio -vp DIR should output "DIR/NAME", not just "NAME" */
++-	puts(file_header->name);
+++	puts(printable_string(file_header->name));
++ }
++--- a/archival/libarchive/header_verbose_list.c
+++++ b/archival/libarchive/header_verbose_list.c
++@@ -57,13 +57,13 @@ void FAST_FUNC header_verbose_list(const
++ 		ptm->tm_hour,
++ 		ptm->tm_min,
++ 		ptm->tm_sec,
++-		file_header->name);
+++		printable_string(file_header->name));
++ 
++ #endif /* FEATURE_TAR_UNAME_GNAME */
++ 
++ 	/* NB: GNU tar shows "->" for symlinks and "link to" for hardlinks */
++ 	if (file_header->link_target) {
++-		printf(" -> %s", file_header->link_target);
+++		printf(" -> %s", printable_string(file_header->link_target));
++ 	}
++ 	bb_putchar('\n');
++ }
+diff --git a/package/utils/busybox/patches/010-udhcpc-ensure-packet.data.cookie-exists-before-we-acce.patch b/package/utils/busybox/patches/010-udhcpc-ensure-packet.data.cookie-exists-before-we-acce.patch
+new file mode 100644
+index 0000000..34746a2
+--- /dev/null
++++ b/package/utils/busybox/patches/010-udhcpc-ensure-packet.data.cookie-exists-before-we-acce.patch
+@@ -0,0 +1,38 @@
++From fd1972099f28636b5deea200022b528f3a0bd523 Mon Sep 17 00:00:00 2001
++From: Denys Vlasenko <vda.linux@googlemail.com>
++Date: Mon, 21 Sep 2026 12:15:19 +0200
++Subject: [PATCH] udhcpc: ensure packet.data.cookie exists before we access it
++
++function                                             old     new   delta
++d4_recv_raw_packet                                   497     500      +3
++
++Signed-off-by: Denys Vlasenko <vda.linux@googlemail.com>
++---
++ networking/udhcp/dhcpc.c | 9 +++++++--
++ 1 file changed, 7 insertions(+), 2 deletions(-)
++
++--- a/networking/udhcp/dhcpc.c
+++++ b/networking/udhcp/dhcpc.c
++@@ -900,7 +900,12 @@ static NOINLINE int d4_recv_raw_packet(s
++ 		break;
++ 	}
++ 
++-	if (bytes < (int) (sizeof(packet.ip) + sizeof(packet.udp))) {
+++	if (bytes < (int) (
+++			sizeof(packet.ip) + sizeof(packet.udp)
+++			+ offsetof(struct dhcp_packet, options)
+++			/* DHCP requires option 255 is always present, IOW: at least one byte in options[]: */
+++			+ 1
+++	)) {
++ 		log1s("packet is too short, ignoring");
++ 		return -2;
++ 	}
++@@ -954,7 +959,7 @@ static NOINLINE int d4_recv_raw_packet(s
++ 	packet.ip.tot_len = packet.udp.len; /* yes, this is needed */
++ 	check = packet.udp.check;
++ 	packet.udp.check = 0;
++-	if (check && check != inet_cksum(&packet, bytes)) {
+++	if (check != 0 && check != inet_cksum(&packet, bytes)) {
++ 		log1s("packet with bad UDP checksum, ignoring");
++ 		return -2;
++ 	}
+diff --git a/package/utils/busybox/patches/011-udhcpc-6-check-minimum-packet-size-after-reducing-it-to.patch b/package/utils/busybox/patches/011-udhcpc-6-check-minimum-packet-size-after-reducing-it-to.patch
+new file mode 100644
+index 0000000..42e15af
+--- /dev/null
++++ b/package/utils/busybox/patches/011-udhcpc-6-check-minimum-packet-size-after-reducing-it-to.patch
+@@ -0,0 +1,86 @@
++From 56e9d36bb64fe508b4d5b9fb01f02bdee6dba792 Mon Sep 17 00:00:00 2001
++From: Denys Vlasenko <vda.linux@googlemail.com>
++Date: Sat, 7 Nov 2026 14:05:35 +0100
++Subject: [PATCH] udhcpc[6]: check minimum packet size after reducing it to
++ ip.tot_len
++
++For DHCPv6, also require that all fields up until option array exist in the packet.
++I did not find a definitive info that DHCPv6 requires at least one option
++to be present, and the code appears to handle empty option array correctly.
++
++function                                             old     new   delta
++d6_recv_raw_packet                                   228     230      +2
++d4_recv_raw_packet                                   500     501      +1
++------------------------------------------------------------------------------
++(add/remove: 0/0 grow/shrink: 2/0 up/down: 3/0)                 Total: 3 bytes
++
++Signed-off-by: Denys Vlasenko <vda.linux@googlemail.com>
++---
++ networking/udhcp/d6_dhcpc.c | 14 +++++++++-----
++ networking/udhcp/dhcpc.c    | 18 +++++++++---------
++ 2 files changed, 18 insertions(+), 14 deletions(-)
++
++--- a/networking/udhcp/d6_dhcpc.c
+++++ b/networking/udhcp/d6_dhcpc.c
++@@ -916,11 +916,6 @@ static NOINLINE int d6_recv_raw_packet(s
++ 		return bytes; /* returns -1 */
++ 	}
++ 
++-	if (bytes < (int) (sizeof(packet.ip6) + sizeof(packet.udp))) {
++-		log1s("packet is too short, ignoring");
++-		return -2;
++-	}
++-
++ 	if (bytes < sizeof(packet.ip6) + ntohs(packet.ip6.ip6_plen)) {
++ 		/* packet is bigger than sizeof(packet), we did partial read */
++ 		log1s("oversized packet, ignoring");
++@@ -930,6 +925,15 @@ static NOINLINE int d6_recv_raw_packet(s
++ 	/* ignore any extra garbage bytes */
++ 	bytes = sizeof(packet.ip6) + ntohs(packet.ip6.ip6_plen);
++ 
+++	if (bytes < (int) (
+++			sizeof(packet.ip6) + sizeof(packet.udp)
+++			+ offsetof(struct d6_packet, d6_options)
+++			/* + 4 - does DHCPv6 require that at least one option is present? */
+++	)) {
+++		log1s("packet is too short, ignoring");
+++		return -2;
+++	}
+++
++ 	/* make sure its the right packet for us, and that it passes sanity checks */
++ 	if (packet.ip6.ip6_nxt != IPPROTO_UDP
++ 	 || (packet.ip6.ip6_vfc >> 4) != 6
++--- a/networking/udhcp/dhcpc.c
+++++ b/networking/udhcp/dhcpc.c
++@@ -900,6 +900,15 @@ static NOINLINE int d4_recv_raw_packet(s
++ 		break;
++ 	}
++ 
+++	if (bytes < ntohs(packet.ip.tot_len)) {
+++		/* packet is bigger than sizeof(packet), we did partial read */
+++		log1s("oversized packet, ignoring");
+++		return -2;
+++	}
+++
+++	/* ignore any extra garbage bytes */
+++	bytes = ntohs(packet.ip.tot_len);
+++
++ 	if (bytes < (int) (
++ 			sizeof(packet.ip) + sizeof(packet.udp)
++ 			+ offsetof(struct dhcp_packet, options)
++@@ -910,15 +919,6 @@ static NOINLINE int d4_recv_raw_packet(s
++ 		return -2;
++ 	}
++ 
++-	if (bytes < ntohs(packet.ip.tot_len)) {
++-		/* packet is bigger than sizeof(packet), we did partial read */
++-		log1s("oversized packet, ignoring");
++-		return -2;
++-	}
++-
++-	/* ignore any extra garbage bytes */
++-	bytes = ntohs(packet.ip.tot_len);
++-
++ 	/* make sure its the right packet for us, and that it passes sanity checks */
++ 	if (packet.ip.protocol != IPPROTO_UDP
++ 	 || packet.ip.version != IPVERSION
+diff --git a/package/utils/busybox/patches/012-networking-udhcp-dname_dec-correctly-handle-inputs-wit.patch b/package/utils/busybox/patches/012-networking-udhcp-dname_dec-correctly-handle-inputs-wit.patch
+new file mode 100644
+index 0000000..1427664
+--- /dev/null
++++ b/package/utils/busybox/patches/012-networking-udhcp-dname_dec-correctly-handle-inputs-wit.patch
+@@ -0,0 +1,182 @@
++From 0a01e4769aa6fa526bc00c8814d2e2c153852d3e Mon Sep 17 00:00:00 2001
++From: Denys Vlasenko <vda.linux@googlemail.com>
++Date: Mon, 23 Nov 2026 03:16:21 +0100
++Subject: [PATCH] networking/udhcp: dname_dec(): correctly handle inputs with
++ leading "\0"
++
++function                                             old     new   delta
++dname_dec                                            297     256     -41
++
++Signed-off-by: Denys Vlasenko <vda.linux@googlemail.com>
++---
++ networking/udhcp/domain_codec.c | 106 +++++++++++++++++---------------
++ 1 file changed, 55 insertions(+), 51 deletions(-)
++
++--- a/networking/udhcp/domain_codec.c
+++++ b/networking/udhcp/domain_codec.c
++@@ -28,80 +28,76 @@
++ #define NS_MAXDNSRCH    6	/* max domains in search path */
++ #define NS_CMPRSFLGS 0xc0	/* name compression pointer flag */
++ 
++-
++ /* Expand a RFC1035-compressed list of domain names "cstr", of length "clen";
++  * return a newly allocated string containing the space-separated domains,
++  * prefixed with the contents of string pre, or NULL if an error occurs.
++  */
++ char* FAST_FUNC dname_dec(const uint8_t *cstr, int clen, const char *pre)
++ {
++-	char *ret, *end;
++-	unsigned len, crtpos, retpos, depth;
+++	char *result, *end;
+++	unsigned len, cpos, retpos, depth;
++ 
++-	crtpos = retpos = depth = 0;
+++	cpos = retpos = depth = 0;
++ 	len = strlen(pre);
++-	end = ret = xstrdup(pre);
+++	end = result = xstrdup(pre);
++ 
++ 	/* Scan the string once, allocating new memory as needed */
++-	while (crtpos < clen) {
+++	while (cpos < clen) {
++ 		const uint8_t *c;
++-		c = cstr + crtpos;
+++		c = cstr + cpos;
++ 
++ 		if ((*c & NS_CMPRSFLGS) == NS_CMPRSFLGS) {
++ 			/* pointer */
++-			if (crtpos + 2 > clen) /* no offset to jump to? abort */
+++			if (cpos + 2 > clen) /* no offset to jump to? abort */
++ 				goto error;
++ 			if (retpos == 0) /* toplevel? save return spot */
++-				retpos = crtpos + 2;
+++				retpos = cpos + 2;
++ 			depth++;
++-			crtpos = ((c[0] << 8) | c[1]) & 0x3fff; /* jump */
++-		} else if (*c) {
++-			unsigned label_len;
+++			if (depth > NS_MAXDNSRCH) /* too many jumps? abort, it's a loop */
+++				goto error;
+++			cpos = ((c[0] << 8) | c[1]) & 0x3fff; /* jump */
+++			continue;
+++		}
+++		if (*c != '\0') {
+++			unsigned label_len = *c + 1; /* 64 max */
++ 			/* label */
++-			if (crtpos + *c + 1 > clen) /* label too long? abort */
+++			cpos += label_len;
+++			if (cpos > clen) /* label too long? abort */
++ 				goto error;
++-			ret = xrealloc(ret, len + *c + 1);
+++			result = xrealloc(result, len + label_len);
++ 			/* \3com ---> "com." */
++-			end = (char *)mempcpy(ret + len, c + 1, *c);
+++			end = mempcpy(result + len, c + 1, label_len - 1);
++ 			*end = '.';
++-
++-			label_len = *c + 1;
++ 			len += label_len;
++-			crtpos += label_len;
+++			if (len > NS_MAXDNAME * NS_MAXDNSRCH) /* result too long? abort */
+++				goto error;
+++			continue;
+++		}
+++		/* NUL: end of current domain name */
+++		if (retpos == 0) {
+++			/* toplevel? keep going */
+++			cpos++;
++ 		} else {
++-			/* NUL: end of current domain name */
++-			if (retpos == 0) {
++-				/* toplevel? keep going */
++-				crtpos++;
++-			} else {
++-				/* return to toplevel saved spot */
++-				crtpos = retpos;
++-				retpos = depth = 0;
++-			}
++-
++-			if (len != 0) {
++-				/* \4host\3com\0\4host and we are at \0:
++-				 * \3com was converted to "com.", change dot to space.
++-				 */
++-				ret[len - 1] = ' ';
++-			}
+++			/* return to toplevel saved spot */
+++			cpos = retpos;
+++			retpos = depth = 0;
++ 		}
++-
++-		if (depth > NS_MAXDNSRCH /* too many jumps? abort, it's a loop */
++-		 || len > NS_MAXDNAME * NS_MAXDNSRCH /* result too long? abort */
++-		) {
++-			goto error;
+++		if (end != result) {
+++			/* \4host\3com\0\4host and we are at \0:
+++			 * \3com was converted to "com.", change dot to space.
+++			 */
+++			*end = ' ';
++ 		}
++ 	}
++ 
++-	if (ret == end) { /* expanded string is empty? abort */
+++	if (result == end) { /* nothing was added? abort */
++  error:
++-		free(ret);
+++		free(result);
++ 		return NULL;
++ 	}
++ 
++ 	*end = '\0';
++-	return ret;
+++	return result;
++ }
++ 
++ /* Convert a domain name (src) from human-readable "foo.BLAH.com" format into
++@@ -206,7 +202,7 @@ uint8_t* FAST_FUNC dname_enc(/*const uin
++ 	while (*d) {
++ 		if (cstr) {
++ 			int off = find_offset(cstr, clen, d);
++-			if (off >= 0) {	/* found a match, add pointer and return */
+++			if (off >= 0) { /* found a match, add pointer and return */
++ 				*d++ = NS_CMPRSFLGS | (off >> 8);
++ 				*d = off;
++ 				break;
++@@ -222,21 +218,29 @@ uint8_t* FAST_FUNC dname_enc(/*const uin
++ }
++ 
++ #ifdef DNS_COMPR_TESTING
++-/* gcc -Wall -DDNS_COMPR_TESTING domain_codec.c -o domain_codec && ./domain_codec */
+++// gcc -Wall -DDNS_COMPR_TESTING domain_codec.c -o domain_codec && ./domain_codec
++ int main(int argc, char **argv)
++ {
+++#define EXPECT(str, expr) do { \
+++	char *r = (expr); \
+++	if (strcmp((str), r) != 0) \
+++		printf("Error at line %d: expected '%s', got '%s'\n", __LINE__, (str), r); \
+++} while (0);
+++
++ 	int len;
++ 	uint8_t *encoded;
++ 
++-        uint8_t str[6] = { 0x00, 0x00, 0x02, 0x65, 0x65, 0x00 };
++-        printf("NUL:'%s'\n",   dname_dec(str, 6, ""));
+++	uint8_t str[6] = { 0x00, 0x00, 0x02, 0x65, 0x65, 0x00 };
+++	EXPECT("ee", dname_dec(str, 6, ""));
++ 
++ #define DNAME_DEC(encoded,pre) dname_dec((uint8_t*)(encoded), sizeof(encoded), (pre))
++-	printf("'%s'\n",       DNAME_DEC("\4host\3com\0", "test1:"));
++-	printf("test2:'%s'\n", DNAME_DEC("\4host\3com\0\4host\3com\0", ""));
++-	printf("test3:'%s'\n", DNAME_DEC("\4host\3com\0\xC0\0", ""));
++-	printf("test4:'%s'\n", DNAME_DEC("\4host\3com\0\xC0\5", ""));
++-	printf("test5:'%s'\n", DNAME_DEC("\4host\3com\0\xC0\5\1z\xC0\xA", ""));
+++	EXPECT("test1:host.com"    , DNAME_DEC("\4host\3com\0",                 "test1:"));
+++	EXPECT("host.com host.com" , DNAME_DEC("\4host\3com\0\4host\3com\0",    ""));
+++	EXPECT("host.com host.com" , DNAME_DEC("\4host\3com\0\xC0\0",           ""));
+++	EXPECT("host.com com"      , DNAME_DEC("\4host\3com\0\xC0\5",           ""));
+++	EXPECT("host.com com z.com", DNAME_DEC("\4host\3com\0\xC0\5\1z\xC0\xA", ""));
+++	// check that leading \0 does not overwrite ":" in "test6:"
+++	EXPECT("test6:host.com"    , DNAME_DEC("\0\4host\3com\0",               "test6:"));
++ 
++ #if 0
++ #define DNAME_ENC(cache,source,lenp) dname_enc((uint8_t*)(cache), sizeof(cache), (source), (lenp))
+diff --git a/package/utils/busybox/patches/013-nsloopup-tighten-up-length-checks-to-avoid-out-of-boun.patch b/package/utils/busybox/patches/013-nsloopup-tighten-up-length-checks-to-avoid-out-of-boun.patch
+new file mode 100644
+index 0000000..0dbc378
+--- /dev/null
++++ b/package/utils/busybox/patches/013-nsloopup-tighten-up-length-checks-to-avoid-out-of-boun.patch
+@@ -0,0 +1,71 @@
++From c64ffa2e2b98e76e8f27c90d12f05d6239422011 Mon Sep 17 00:00:00 2001
++From: Denys Vlasenko <vda.linux@googlemail.com>
++Date: Sat, 7 Nov 2026 20:30:35 +0100
++Subject: [PATCH] nsloopup: tighten up length checks to avoid out-of-bounds
++ reads
++
++function                                             old     new   delta
++parse_reply                                          979    1030     +51
++
++Signed-off-by: Denys Vlasenko <vda.linux@googlemail.com>
++---
++ networking/nslookup.c | 17 ++++++++++-------
++ 1 file changed, 10 insertions(+), 7 deletions(-)
++
++--- a/networking/nslookup.c
+++++ b/networking/nslookup.c
++@@ -721,7 +721,7 @@ static NOINLINE int parse_reply(const un
++ 	int i, n, rdlen;
++ 	const char *format = NULL;
++ 	char astr[INET6_ADDRSTRLEN], dname[MAXDNAME];
++-	const unsigned char *cp;
+++	const unsigned char *start, *cp;
++ 
++ 	header = (HEADER *)msg;
++ 	if (!header->aa)
++@@ -809,6 +809,10 @@ static NOINLINE int parse_reply(const un
++ 			}
++ 			n = *(unsigned char *)ns_rr_rdata(rr);
++ 			if (n > 0) {
+++				if (rdlen <= n) {
+++					//printf("TXT record too short\n");
+++					return -1;
+++				}
++ 				memset(dname, 0, sizeof(dname));
++ 				memcpy(dname, ns_rr_rdata(rr) + 1, n);
++ 				printf("%s\ttext = \"%s\"\n", ns_rr_name(rr), dname);
++@@ -839,10 +843,9 @@ static NOINLINE int parse_reply(const un
++ 				dbg("SOA record too short:%d\n", rdlen);
++ 				return -1;
++ 			}
++-
++ 			printf("%s\n", ns_rr_name(rr));
++ 
++-			cp = ns_rr_rdata(rr);
+++			start = cp = ns_rr_rdata(rr);
++ 			n = ns_name_uncompress(ns_msg_base(handle), ns_msg_end(handle),
++ 			                       cp, dname, sizeof(dname));
++ 			if (n < 0) {
++@@ -863,18 +866,18 @@ static NOINLINE int parse_reply(const un
++ 			printf("\tmail addr = %s\n", dname);
++ 			cp += n;
++ 
+++			if (rdlen < (cp - start) + 20) {
+++				dbg("SOA record too short:%d\n", rdlen);
+++				return -1;
+++			}
++ 			printf("\tserial = %lu\n", ns_get32(cp));
++ 			cp += 4;
++-
++ 			printf("\trefresh = %lu\n", ns_get32(cp));
++ 			cp += 4;
++-
++ 			printf("\tretry = %lu\n", ns_get32(cp));
++ 			cp += 4;
++-
++ 			printf("\texpire = %lu\n", ns_get32(cp));
++ 			cp += 4;
++-
++ 			printf("\tminimum = %lu\n", ns_get32(cp));
++ 			break;
++ 
+diff --git a/package/utils/busybox/patches/014-tar-protect-against-Symlink-Hardlink-attack.patch b/package/utils/busybox/patches/014-tar-protect-against-Symlink-Hardlink-attack.patch
+new file mode 100644
+index 0000000..18a2ded
+--- /dev/null
++++ b/package/utils/busybox/patches/014-tar-protect-against-Symlink-Hardlink-attack.patch
+@@ -0,0 +1,163 @@
++From 382008b3f07d78e3abbc50d00bb857622dbbfac6 Mon Sep 17 00:00:00 2001
++From: Denys Vlasenko <vda.linux@googlemail.com>
++Date: Fri, 9 Oct 2026 16:37:30 +0200
++Subject: [PATCH] tar: protect against Symlink+Hardlink attack
++
++function                                             old     new   delta
++create_links_from_list                                93     190     +97
++
++Signed-off-by: Denys Vlasenko <vda.linux@googlemail.com>
++---
++ archival/libarchive/unsafe_symlink_target.c | 54 ++++++++++++++++++---
++ testsuite/tar.tests                         | 39 +++++++++++++--
++ 2 files changed, 81 insertions(+), 12 deletions(-)
++
++--- a/archival/libarchive/unsafe_symlink_target.c
+++++ b/archival/libarchive/unsafe_symlink_target.c
++@@ -17,26 +17,64 @@ void FAST_FUNC create_or_remember_link(l
++ 		return;
++ 	}
++ 	if (symlink(target, linkname) != 0) {
++-		/* shared message */
+++		// shared message
++ 		bb_perror_msg_and_die("can't create %slink '%s' to '%s'",
++ 			"sym", linkname, target
++ 		);
++ 	}
++ }
++ 
+++static int all_dir_components_are_dirs(char *path)
+++{
+++	struct stat sb;
+++	char *slash;
+++
+++	slash = path;
+++	while ((slash = strchr(slash, '/')) != NULL) {
+++		int ok;
+++		*slash = '\0';
+++		ok = (lstat(path, &sb) == 0 && S_ISDIR(sb.st_mode));
+++		*slash++ = '/';
+++		if (!ok)
+++			return 0;
+++	}
+++	return 1;
+++}
+++
++ void FAST_FUNC create_links_from_list(llist_t *list)
++ {
+++	// This idea sounds better (fewer file ops):
+++        //  Create hardlinks first, then symlinks.
+++	// ^^^ but it breaks the "hardlink to symlink" case:
+++	//  mkdir dir
+++	//  >dir/a
+++	//  ln -s ../dir/a dir/b
+++	//  ln dir/b dir/c
+++	//  mkdir new; tar cf - dir/a dir/b dir/c | tar -C new -xvf -
+++	// On extract, 'c' will have no 'b' to be a hardlink to.
+++
++ 	while (list) {
++ 		char *target;
+++		char *linkname = list->data + 1;
++ 
++-		target = list->data + 1 + strlen(list->data + 1) + 1;
++-		if ((*list->data ? link : symlink) (target, list->data + 1)) {
++-			/* shared message */
++-			bb_error_msg_and_die("can't create %slink '%s' to '%s'",
++-				*list->data ? "hard" : "sym",
++-				list->data + 1, target
+++		target = linkname + strlen(linkname) + 1;
+++
+++		// Check whether the linkname has suspicious components:
+++		// SYMLINK_OUTSIDE_EXTRACT_DIR/etc/passwd sort of thing.
+++		// (Our delayed creation of symlinks is not defending against it,
+++		// we could create SYMLINK_OUTSIDE_EXTRACT_DIR ourself!)
+++		if (!all_dir_components_are_dirs(linkname)) {
+++			errno = ENOTDIR;
+++			goto err;
+++		}
+++		if ((list->data[0] ? link : symlink) (target, linkname)) {
+++			// shared message
+++ err:
+++			bb_perror_msg_and_die("can't create %slink '%s' to '%s'",
+++				list->data[0] ? "hard" : "sym",
+++				linkname, target
++ 			);
++-			/* Note: GNU tar 1.34 errors out only _after_ all links are (attempted to be) created */
+++			// Note: GNU tar 1.34 errors out only _after_ all links are (attempted to be) created
++ 		}
++ 		list = list->link;
++ 	}
++--- a/testsuite/tar.tests
+++++ b/testsuite/tar.tests
++@@ -280,7 +280,7 @@ optional UUDECODE FEATURE_TAR_AUTODETECT
++ testing "tar does not extract into symlinks" "\
++ >>/tmp/passwd && uudecode -o input && tar xf input 2>&1 && rm passwd; cat /tmp/passwd; echo \$?
++ " "\
++-tar: can't create symlink 'passwd' to '/tmp/passwd'
+++tar: can't create symlink 'passwd' to '/tmp/passwd': File exists
++ 0
++ " \
++ "" "\
++@@ -300,7 +300,7 @@ optional UUDECODE FEATURE_TAR_AUTODETECT
++ testing "tar -k does not extract into symlinks" "\
++ >>/tmp/passwd && uudecode -o input && tar xf input -k 2>&1 && rm passwd; cat /tmp/passwd; echo \$?
++ " "\
++-tar: can't create symlink 'passwd' to '/tmp/passwd'
+++tar: can't create symlink 'passwd' to '/tmp/passwd': File exists
++ 0
++ " \
++ "" "\
++@@ -350,7 +350,7 @@ ls symlink/bb_test_evilfile
++ anything.txt
++ symlink
++ symlink/bb_test_evilfile
++-tar: can't create symlink 'symlink' to '/tmp'
+++tar: can't create symlink 'symlink' to '/tmp': File exists
++ 1
++ ls: /tmp/bb_test_evilfile: No such file or directory
++ ls: bb_test_evilfile: No such file or directory
++@@ -376,7 +376,7 @@ mkdir dir
++ ln -s ../dir/a dir/b
++ ln dir/b dir/c
++ mkdir new
++-tar cf - dir/* | tar -C new -xvf - 2>&1
+++tar cf - dir/a dir/b dir/c | tar -C new -xvf - 2>&1
++ ' "\
++ dir/a
++ dir/b
++@@ -386,4 +386,35 @@ dir/c
++ SKIP=
++ cd .. || exit 1; rm -rf tar.tempdir 2>/dev/null
++ 
+++mkdir tar.tempdir && cd tar.tempdir || exit 1
+++testing "tar Symlink+Hardlink attack: create symlink-to-outside and then create a hardlink in it" '\
+++exec 2>&1
+++mkdir 2tar || exit 1
+++(
+++cd 2tar || exit 1
+++ln -s ..    gate
+++ln -s gate  alias
+++ln -s alias portal
+++          > seed
+++ln     seed portal/ESCAPED
+++#^^^ the ESCAPED file is actually in ..!
+++tar cf 2tar.tar \
+++        alias \
+++        gate \
+++        portal \
+++        seed \
+++        portal/ESCAPED
+++rm portal/ESCAPED alias gate portal seed
+++tar xf 2tar.tar
+++echo $?
+++)
+++test -e ESCAPED && echo "ESCAPED!"
+++' "\
+++tar: can't create directory 'portal': No such file or directory
+++tar: can't create hardlink 'portal/ESCAPED' to 'seed': Not a directory
+++1
+++" \
+++"" ""
+++cd .. || exit 1; rm -rf tar.tempdir 2>/dev/null
+++
++ exit $FAILCOUNT
+diff --git a/package/utils/busybox/patches/015-tar-.-is-also-an-unsafe-filename-treat-as-such.patch b/package/utils/busybox/patches/015-tar-.-is-also-an-unsafe-filename-treat-as-such.patch
+new file mode 100644
+index 0000000..ae8897b
+--- /dev/null
++++ b/package/utils/busybox/patches/015-tar-.-is-also-an-unsafe-filename-treat-as-such.patch
+@@ -0,0 +1,25 @@
++From 5da20102b5db249c76edddd2cf608394a1ad34dc Mon Sep 17 00:00:00 2001
++From: Denys Vlasenko <vda.linux@googlemail.com>
++Date: Fri, 9 Oct 2026 15:09:26 +0200
++Subject: [PATCH] tar: ".." is also an unsafe filename, treat as such
++
++Signed-off-by: Denys Vlasenko <vda.linux@googlemail.com>
++---
++ archival/libarchive/unsafe_prefix.c | 6 ++++++
++ 1 file changed, 6 insertions(+)
++
++--- a/archival/libarchive/unsafe_prefix.c
+++++ b/archival/libarchive/unsafe_prefix.c
++@@ -8,6 +8,12 @@
++ const char* FAST_FUNC skip_unsafe_prefix(const char *str)
++ {
++ 	const char *cp = str;
+++
+++	/* if "..": malicious, return "" */
+++	/* (causes harmless errors trying to create or hardlink a file named "") */
+++	if (cp[0] == '.' && cp[1] == '.' && cp[2] == '\0')
+++		return cp + 2;
+++
++ 	while (1) {
++ 		const char *cp2;
++ 		if (*cp == '/') {
+diff --git a/package/utils/busybox/patches/016-tar-Sanitize-verbose-file-names.patch b/package/utils/busybox/patches/016-tar-Sanitize-verbose-file-names.patch
+new file mode 100644
+index 0000000..2ad8462
+--- /dev/null
++++ b/package/utils/busybox/patches/016-tar-Sanitize-verbose-file-names.patch
+@@ -0,0 +1,25 @@
++From 436223e2b77dd60aca7dfec91bf9af0b1787e5fe Mon Sep 17 00:00:00 2001
++From: Anton Skorup <anton.skorup@axis.com>
++Date: Thu, 27 Aug 2026 13:47:52 +0200
++Subject: [PATCH] tar: Sanitize verbose file names
++
++function                                             old     new   delta
++writeTarHeader                                       859     869     +10
++
++Signed-off-by: Anton Skorup <anton.skorup@axis.com>
++Signed-off-by: Denys Vlasenko <vda.linux@googlemail.com>
++---
++ archival/tar.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++--- a/archival/tar.c
+++++ b/archival/tar.c
++@@ -427,7 +427,7 @@ static int writeTarHeader(struct TarBall
++ 		/* GNU "tar cvvf" prints "extended" listing a-la "ls -l" */
++ 		/* We don't have such excesses here: for us "v" == "vv" */
++ 		/* '/' is probably a GNUism */
++-		fprintf(vbFd, "%s%s\n", header_name,
+++		fprintf(vbFd, "%s%s\n", printable_string(header_name),
++ 				S_ISDIR(statbuf->st_mode) ? "/" : "");
++ 	}
++ 
+diff --git a/package/utils/busybox/patches/017-awk-fix-1-byte-heap-buffer-overflow-in-next_token-stri.patch b/package/utils/busybox/patches/017-awk-fix-1-byte-heap-buffer-overflow-in-next_token-stri.patch
+new file mode 100644
+index 0000000..ceb0389
+--- /dev/null
++++ b/package/utils/busybox/patches/017-awk-fix-1-byte-heap-buffer-overflow-in-next_token-stri.patch
+@@ -0,0 +1,99 @@
++From 15666f3e9a0b54305cec1b01f34bc5b2a1794e74 Mon Sep 17 00:00:00 2001
++From: Ediz <ediz.research@gmail.com>
++Date: Thu, 20 Aug 2026 01:45:36 +0300
++Subject: [PATCH] awk: fix 1-byte heap-buffer-overflow in next_token() string
++ parse
++
++When the awk program ends with \<newline> right after the last string
++token, nextchar() eats the newline and then reads the terminating NUL
++that xmalloc_read_with_initial_buf() appends, advancing past the end
++of the buffer. The string-scan loop in next_token() then dereferences
++one byte past the buffer (heap-buffer-overflow, READ of size 1).
++
++Fix: test every nextchar() return for NULs.
++
++Reproducer (ASan build):
++awk 'BEGIN { print "string\
++'
++
++function                                             old     new   delta
++next_token                                           934     933      -1
++
++Signed-off-by: Ediz <ediz.research@gmail.com>
++Signed-off-by: Denys Vlasenko <vda.linux@googlemail.com>
++---
++ editors/awk.c | 49 +++++++++++++++++++++++++++++++++----------------
++ 1 file changed, 33 insertions(+), 16 deletions(-)
++
++--- a/editors/awk.c
+++++ b/editors/awk.c
++@@ -896,24 +896,30 @@ static char *nextword(char **s)
++ 	return p;
++ }
++ 
+++/* Note: will NOT stop at NUL (either on <NUL> or \<newline><NUL>):
+++ * *s will be advanced past NUL!
+++ * Make sure you always check NUL return before continuing.
+++ */
++ static char nextchar(char **s)
++ {
++-	char c, *pps;
+++	char c;
++  again:
++ 	c = *(*s)++;
++-	pps = *s;
++-	if (c == '\\')
+++
+++	if (c == '\\') {
+++		char *pps = *s;
++ 		c = bb_process_escape_sequence((const char**)s);
++-	/* Example awk statement:
++-	 * s = "abc\"def"
++-	 * we must treat \" as "
++-	 */
++-	if (c == '\\' && *s == pps) { /* unrecognized \z? */
++-		c = *(*s); /* yes, fetch z */
++-		if (c) { /* advance unless z = NUL */
++-			(*s)++;
++-			if (c == '\n') /* \<newline>? eat it */
++-				goto again;
+++		/* Example awk statement:
+++		 * s = "abc\"def"
+++		 * we must treat \" as "
+++		 */
+++		if (c == '\\' && *s == pps) { /* unrecognized \z? */
+++			c = *(*s); /* yes, fetch z */
+++			if (c) { /* advance unless z = NUL */
+++				(*s)++;
+++				if (c == '\n') /* \<newline>? eat it */
+++					goto again;
+++			}
++ 		}
++ 	}
++ 	return c;
++@@ -1211,11 +1217,22 @@ static uint32_t next_token(uint32_t expe
++ 			/* it's a string */
++ 			char *s = t_string = ++p;
++ 			while (*p != '"') {
++-				char *pp;
++-				if (*p == '\0' || *p == '\n')
+++				char c, *pp;
+++
+++				/* Since we need to handle \<newline><NUL>
+++				 * below, we can handle ordinary NUL there as well,
+++				 * instead of here. Thus commented out.
+++				 */
+++				if (/* *p == '\0' || */ *p == '\n')
++ 					syntax_error(EMSG_UNEXP_EOS);
++ 				pp = p;
++-				*s++ = nextchar(&pp);
+++				c = *s++ = nextchar(&pp);
+++				/* awk 'BEGIN { print "unterminated\
+++				 * '
+++				 * results in NUL here after nextchar() eats \<newline>
+++				 */
+++				if (c == '\0')
+++					syntax_error(EMSG_UNEXP_EOS);
++ 				p = pp;
++ 			}
++ 			p++;
+diff --git a/package/utils/busybox/patches/101-awk-do-not-treat-0-in-a-string-literal-as-end-of-pro.patch b/package/utils/busybox/patches/101-awk-do-not-treat-0-in-a-string-literal-as-end-of-pro.patch
+new file mode 100644
+index 0000000..0602395
+--- /dev/null
++++ b/package/utils/busybox/patches/101-awk-do-not-treat-0-in-a-string-literal-as-end-of-pro.patch
+@@ -0,0 +1,43 @@
++From 09f2684fa4881ba16f337a113b62c5b887a8c471 Mon Sep 17 00:00:00 2001
++From: Joshua Covington <joshuacov@gmail.com>
++Date: Fri, 4 Dec 2026 12:05:56 +0000
++Subject: [PATCH] awk: do not treat "\0" in a string literal as end of program
++
++Commit 15666f3e9a0b "awk: fix 1-byte heap-buffer-overflow in
++next_token() string parse" made next_token() raise "Unexpected end
++of string" whenever nextchar() returns NUL. But nextchar() also
++returns NUL for the valid escapes "\0", "\000" and "\x00", so
++programs such as
++
++	awk 'BEGIN { s = "\0"; print length(s) }'
++
++now fail to parse, while before that commit they ran.
++
++A NUL read from the program text leaves pp just past it, while a
++NUL decoded from an escape leaves pp just past the last escape
++digit. Only treat the first case as end of input.
++
++function                                             old     new   delta
++next_token                                           988    1000     +12
++
++Signed-off-by: Joshua Covington <joshuacov@gmail.com>
++---
++ editors/awk.c | 6 ++++--
++ 1 file changed, 4 insertions(+), 2 deletions(-)
++
++--- a/editors/awk.c
+++++ b/editors/awk.c
++@@ -1229,9 +1229,11 @@ static uint32_t next_token(uint32_t expe
++ 				c = *s++ = nextchar(&pp);
++ 				/* awk 'BEGIN { print "unterminated\
++ 				 * '
++-				 * results in NUL here after nextchar() eats \<newline>
+++				 * results in NUL here after nextchar() eats \<newline>.
+++				 * But "\0", "\000" and "\x00" also decode to NUL:
+++				 * only a NUL read from the program text ends the string.
++ 				 */
++-				if (c == '\0')
+++				if (c == '\0' && pp[-1] == '\0')
++ 					syntax_error(EMSG_UNEXP_EOS);
++ 				p = pp;
++ 			}

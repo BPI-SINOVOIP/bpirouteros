@@ -2,15 +2,16 @@
 # eMMC golden restore and the NAND-side eMMC install must clear cfgstage, or the
 # last keep-settings archive (old keys and password hashes) survives a restore
 # to factory. Both erase the partition by its GPT name after both slots are
-# written; a missing partition warns instead of aborting the recovery.
+# written; a missing partition or a failed erase is reported to the caller, so
+# the install does not announce success.
 set -euo pipefail
 
 BUILD_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-ERASE='emmc_erase_cfgstage=if part start mmc 0 cfgstage part_addr && part size mmc 0 cfgstage part_size && mmc erase 0x$part_addr 0x$part_size ; then else echo "*** cfgstage not erased ***" ; fi'
+ERASE='emmc_erase_cfgstage=if part start mmc 0 cfgstage part_addr && part size mmc 0 cfgstage part_size && mmc erase 0x$part_addr 0x$part_size ; then true ; else echo "*** cfgstage not erased ***" ; false ; fi'
 
 check_emmc() {
     grep -Fxq "$ERASE" <<<"$1" || return 1
-    grep -q '^golden_restore=.* && run gr_slots && run emmc_erase_cfgstage && echo "\*\*\* restored - rebooting \*\*\*" ; reset$' <<<"$1"
+    grep -q '^golden_restore=.* && run gr_slots && run emmc_erase_cfgstage ; then echo "\*\*\* restored - rebooting \*\*\*" ; reset ; else .*echo "\*\*\* GOLDEN RESTORE FAILED - halting \*\*\*" ; fi$' <<<"$1"
 }
 
 check_snand() {
@@ -40,7 +41,7 @@ reject() {
 reject check_emmc "${emmc/' && run emmc_erase_cfgstage'/}" 'golden restore without the erase'
 reject check_snand "${snand/' && run emmc_erase_cfgstage'/}" 'eMMC install without the erase'
 reject check_emmc "${emmc/'part start mmc 0 cfgstage part_addr && part size mmc 0 cfgstage part_size && mmc erase 0x$part_addr 0x$part_size'/'mmc erase 0x10000 0x8000'}" 'fixed-offset erase'
-reject check_emmc "${emmc/' ; then else echo "*** cfgstage not erased ***" ; fi'/}" 'erase failure aborting the restore'
+reject check_emmc "${emmc/'not erased ***" ; false ; fi'/'not erased ***" ; fi'}" 'erase failure reported as success'
 
 # Every committed eMMC board patch carries the same contract.
 for board in bpi-r3 bpi-r3-mini bpi-r4 bpi-r4-lite bpi-r4-pro bpi-r4-pro-4e; do
@@ -53,5 +54,15 @@ for board in bpi-r3 bpi-r3-mini bpi-r4 bpi-r4-lite bpi-r4-pro bpi-r4-pro-4e; do
         check_snand "$(sed -n 's/^+//p' "$snand_patch")"
     fi
 done
+
+# The R4-Mini keeps both environments in its board patch (archetype 2, like
+# r3-mini's NAND side).
+mini="$BUILD_DIR/patches/bpi-r4-mini/uboot/471-add-bpi-r4-mini.patch"
+mini_env() {
+    awk -v f="+++ b/defenvs/bananapi_bpi-r4-mini_$1_env" \
+        '/^\+\+\+ /{p = ($0 == f); next} p && /^\+/{print substr($0, 2)}' "$mini"
+}
+check_emmc "$(mini_env emmc)"
+check_r3mini_snand "$(mini_env snand)"
 
 echo "golden restore and eMMC install cfgstage erase: PASS"

@@ -1,0 +1,3229 @@
+diff --git a/package/network/services/dnsmasq/patches/001-Fix-double-free-in-blockdata-expand.patch b/package/network/services/dnsmasq/patches/001-Fix-double-free-in-blockdata-expand.patch
+new file mode 100644
+index 0000000..14498ff
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/001-Fix-double-free-in-blockdata-expand.patch
+@@ -0,0 +1,98 @@
++From c310853907a09050fd9aaa71d459dda190d113e1 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Tue, 9 Jun 2026 22:11:21 +0100
++Subject: [PATCH] Fix double-free in blockdata_expand().
++
++If blockdata_expand() fails, it frees the existing block chain
++and returns zero. Each call to blockdata_expand() checks for the zero return,
++and calls blockdata_free() as part of its clean-up, resulting in
++a double-free and crash.
++
++Thanks to fallrig for finding this.
++---
++ src/blockdata.c |  2 +-
++ src/rfc1035.c   | 34 ++++++++++------------------------
++ 2 files changed, 11 insertions(+), 25 deletions(-)
++
++--- a/src/blockdata.c
+++++ b/src/blockdata.c
++@@ -132,7 +132,7 @@ int blockdata_expand(struct blockdata *b
++   /* find size of current final block */
++   for (b = block; oldlen > KEYBLOCK_LEN && b;  b = b->next, oldlen -= KEYBLOCK_LEN);
++ 
++-  /* chain to short for length, something is broken */
+++  /* chain too short for length, something is broken */
++   if (oldlen > KEYBLOCK_LEN)
++     {
++       blockdata_free(block);
++--- a/src/rfc1035.c
+++++ b/src/rfc1035.c
++@@ -585,11 +585,8 @@ static int find_soa(struct dns_header *h
++ 		    {
++ 		      len = to_wire(daemon->workspacename);
++ 		      if (!blockdata_expand(addr.rrblock.rrdata, addr.rrblock.datalen, daemon->workspacename, len))
++-			{
++-			  blockdata_free(addr.rrblock.rrdata);
++-			  return 0;
++-			}
++-
+++			return 0;
+++		      
++ 		      addr.rrblock.datalen += len;
++ 		    }
++ 		}
++@@ -607,11 +604,8 @@ static int find_soa(struct dns_header *h
++ 		  int secflag = 0;
++ 
++ 		  if (!blockdata_expand(addr.rrblock.rrdata, addr.rrblock.datalen, (char *)p, 20))
++-		    {
++-		      blockdata_free(addr.rrblock.rrdata);
++-		      return 0;
++-		    }
++-		  
+++		    return 0;
+++		    		  
++ 		  addr.rrblock.datalen += 20;
++ 		  
++ #ifdef HAVE_DNSSEC
++@@ -942,10 +936,8 @@ int extract_addresses(struct dns_header
++ 			    {
++ 			      /* Copy the rest of the RR and end. */
++ 			      if (!blockdata_expand(addr.rrblock.rrdata, addr.rrblock.datalen, (char *)p1, endrr - p1))
++-				{
++-				  blockdata_free(addr.rrblock.rrdata);
++-				  return 0;
++-				}
+++				return 0;
+++				
++ 			      addr.rrblock.datalen += endrr - p1;
++ 			    }
++ 			  else if (desc == 0)
++@@ -962,11 +954,8 @@ int extract_addresses(struct dns_header
++ 			      
++ 			      len = to_wire(name);
++ 			      if (!blockdata_expand(addr.rrblock.rrdata, addr.rrblock.datalen, name, len))
++-				{
++-				  blockdata_free(addr.rrblock.rrdata);
++-				  return 0;
++-				}
++-			      
+++				return 0;
+++							      
++ 			      addr.rrblock.datalen += len;
++ 			    }
++ 			  else
++@@ -976,11 +965,8 @@ int extract_addresses(struct dns_header
++ 				desc = endrr - p1;
++ 
++ 			      if (!blockdata_expand(addr.rrblock.rrdata, addr.rrblock.datalen, (char *)p1, desc))
++-				{
++-				  blockdata_free(addr.rrblock.rrdata);
++-				  return 0;
++-				}
++-
+++				return 0;
+++				
++ 			      addr.rrblock.datalen += desc;
++ 			      p1 += desc;
++ 			    }
+diff --git a/package/network/services/dnsmasq/patches/002-Fix-information-disclosure.patch b/package/network/services/dnsmasq/patches/002-Fix-information-disclosure.patch
+new file mode 100644
+index 0000000..1fa90b4
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/002-Fix-information-disclosure.patch
+@@ -0,0 +1,59 @@
++From ea9bd30cd4a42dfe773bb7419b36be3ace66a5ba Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Wed, 10 Jun 2026 15:43:53 +0100
++Subject: [PATCH] Fix information disclosure.
++
++An oversight in commit f9f8d19bf5f636d2313b69399c3c24b89b53bee6
++leaves a code path where a repeat of a query gets an error reply
++which discloses the id field used in interactions with upstream
++servers ro get an answer to the query. By triggering this
++code path, an attacker can determine the id, which makes Kaminsky
++cache poisoning attacks much less expensive and much more certain.
++
++This bug exists in stable releases 2.91, 2.92 2.92rel2 and 2.93
++
++Thanks to Ronen Shustin from Project Atlas, Wiz for finding
++this problem.
++---
++ src/forward.c | 16 +++++++++-------
++ 1 file changed, 9 insertions(+), 7 deletions(-)
++
++--- a/src/forward.c
+++++ b/src/forward.c
++@@ -201,12 +201,6 @@ static void forward_query(int udpfd, uni
++       unsigned int *bitvector = NULL;
++       unsigned short id = ntohs(header->id); /* Retrieve the id from the new query before we overwrite it. */
++       
++-      /* Get the case-scambled version of the query to resend. This is important because we
++-	 may fall through below and forward the query in the packet buffer again and we
++-	 want to use the same case scrambling as the first time. */
++-      blockdata_retrieve(forward->stash, forward->stash_len, (void *)header); 
++-      plen = forward->stash_len;
++-
++       for (src = &forward->frec_src; src; src = src->next)
++ 	if (src->orig_id == id && 
++ 	    sockaddr_isequal(&src->source, udpaddr))
++@@ -217,6 +211,11 @@ static void forward_query(int udpfd, uni
++ 	  old_src = 1;
++ 	  /* If a query is retried, use the log_id for the retry when logging the answer. */
++ 	  src->log_id = daemon->log_id;
+++	  /* Get the case-scambled version of the query to resend. This is important because we
+++	     may fall through below and forward the query in the packet buffer again and we
+++	     want to use the same case scrambling as the first time. */
+++	  blockdata_retrieve(forward->stash, forward->stash_len, (void *)header); 
+++	  plen = forward->stash_len;
++ 	}
++       else
++ 	{
++@@ -263,7 +262,10 @@ static void forward_query(int udpfd, uni
++ 
++ 	     The original query we sent is now in packet buffer and the query name in the
++ 	     new instance is on daemon->namebuff. */
++-	    	  
+++
+++	  blockdata_retrieve(forward->stash, forward->stash_len, (void *)header); 
+++	  plen = forward->stash_len;
+++
++ 	  if (extract_name(header, forward->stash_len, NULL, daemon->workspacename, EXTR_NAME_EXTRACT, 0))
++ 	    {
++ 	      unsigned int i, gobig = 0;
+diff --git a/package/network/services/dnsmasq/patches/003-Fix-information-disclosure2.patch b/package/network/services/dnsmasq/patches/003-Fix-information-disclosure2.patch
+new file mode 100644
+index 0000000..25f2255
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/003-Fix-information-disclosure2.patch
+@@ -0,0 +1,135 @@
++From ea4645d52cfac5399848a4f705da28f2f9736956 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Thu, 11 Jun 2026 12:27:24 +0100
++Subject: [PATCH] Extend ea9bd30cd4a42dfe773bb7419b36be3ace66a5ba
++
++On further analysis, the problem is deeper: Other
++error paths (which are not accessible to an attack) can also
++return an incorrect header->id value, and most error paths
++return incorrect query case if --do-0x20-encode is in use.
++---
++ src/forward.c | 54 +++++++++++++++++++++++++++++++++------------------
++ 1 file changed, 35 insertions(+), 19 deletions(-)
++
++--- a/src/forward.c
+++++ b/src/forward.c
++@@ -177,7 +177,10 @@ static void forward_query(int udpfd, uni
++   int forwarded = 0;
++   int ede = EDE_UNSET;
++   unsigned short rrtype, rrclass;
++-
+++  unsigned short id = ntohs(header->id); /* Retrieve the id from the new query before we overwrite it. */
+++  unsigned int casediff = 0;
+++  unsigned int *bitvector = NULL;
+++  
++   gotname = extract_request(header, plen, daemon->namebuff, &rrtype, &rrclass);
++   
++   /* Check for retry on existing query.
++@@ -197,10 +200,7 @@ static void forward_query(int udpfd, uni
++ 					     FREC_HAS_PHEADER | FREC_DNSKEY_QUERY | FREC_DS_QUERY | FREC_NO_CACHE)))
++     {
++       struct frec_src *src;
++-      unsigned int casediff = 0;
++-      unsigned int *bitvector = NULL;
++-      unsigned short id = ntohs(header->id); /* Retrieve the id from the new query before we overwrite it. */
++-      
+++          
++       for (src = &forward->frec_src; src; src = src->next)
++ 	if (src->orig_id == id && 
++ 	    sockaddr_isequal(&src->source, udpaddr))
++@@ -241,9 +241,11 @@ static void forward_query(int udpfd, uni
++ 		 and never resetting until the frec gets deleted by
++ 		 aging followed by the receipt of a different query. This
++ 		 is a bit of a DoS vuln. Avoid by explicitly deleting the
++-		 frec once it expires. */
++-	      if (difftime(now, forward->time) >= TIMEOUT)
++-		free_frec(forward);
+++		 frec once it expires. The deletion is done at the end of
+++		 this function, unless we set forward to NULL here. */
+++	      if (difftime(now, forward->time) < TIMEOUT)
+++		forward = NULL;
+++
++ 	      goto reply;
++ 	    }
++ 
++@@ -314,7 +316,6 @@ static void forward_query(int udpfd, uni
++ 	  src->fd = udpfd;
++ 	  src->encode_bitmap = casediff;
++ 	  src->encode_bigmap = bitvector;
++-	  
++ 	  src->udp_pkt_size = (unsigned short)replylimit;
++ 
++ 	  /* closely spaced identical queries cannot be a try and a retry, so
++@@ -390,18 +391,15 @@ static void forward_query(int udpfd, uni
++       forward->frec_src.orig_id = ntohs(header->id);
++       forward->new_id = get_id();
++       header->id = ntohs(forward->new_id);
++-      forward->frec_src.encode_bitmap = (!option_bool(OPT_NO_0x20) && option_bool(OPT_DO_0x20)) ? rand32() : 0;
+++      forward->frec_src.encode_bitmap = casediff = (!option_bool(OPT_NO_0x20) && option_bool(OPT_DO_0x20)) ? rand32() : 0;
++       forward->frec_src.encode_bigmap = NULL;
++-
++-      if (!extract_name(header, plen, NULL, (char *)&forward->frec_src.encode_bitmap, EXTR_NAME_FLIP, 1))
+++      
+++      if (casediff != 0 && !extract_name(header, plen, NULL, (char *)&casediff, EXTR_NAME_FLIP, 1))
++ 	goto reply;
++       
++       /* Keep copy of query for retries and move to TCP */
++       if (!(forward->stash = blockdata_alloc((char *)header, plen)))
++-	{
++-	  free_frec(forward);
++-	  goto reply; /* no mem. return REFUSED */
++-	}
+++	goto reply; /* no mem. return REFUSED */
++       
++       forward->stash_len = plen;
++       forward->frec_src.log_id = daemon->log_id;
++@@ -584,13 +582,25 @@ static void forward_query(int udpfd, uni
++     }
++   
++   /* could not send on, prepare to return */ 
++-  header->id = htons(forward->frec_src.orig_id);
++-  free_frec(forward); /* cancel */
++   ede = EDE_NETERR;
++   
++  reply:
++   if (udpfd != -1)
++     {
+++      /* The query now in the buffer can have changed from what arrived during
+++	 the preparation for forwarding in two respects.
+++	 1) The header->id field may have changed.
+++	 2) The case of letters in the query may have been changed.
+++	 
+++	 Restore both of these changes before using it to build an error return for the client.
+++	 The original id is held in local variable id, and the difference in case
+++	 is encoded in casediff and also bitvector if the difference spreads beyond the first
+++	 32 characters.
+++      */
+++      header->id = htons(id);
+++      if (casediff != 0)
+++	extract_name(header, plen, NULL, (char *)(bitvector ? bitvector : &casediff), EXTR_NAME_FLIP, bitvector ? casediff : 1);
+++	      
++       if (!(plen = make_local_answer(flags, gotname, plen, header, daemon->namebuff, replylimit, first, last, ede)))
++ 	return;
++       
++@@ -621,6 +631,11 @@ static void forward_query(int udpfd, uni
++     }
++   
++   daemon->metrics[METRIC_DNS_LOCAL_ANSWERED]++;
+++
+++  /* This has to be after last use of bitvector. */
+++  if (forward)
+++    free_frec(forward);
+++  
++   return;
++ }
++ 
++@@ -1291,7 +1306,8 @@ void reply_query(int fd, time_t now)
++   server->query_latency = server->mma_latency/128;
++   
++   /* Flip the bits back in the query name. */
++-    if (!extract_name(header, n, NULL, (char *)&forward->frec_src.encode_bitmap, EXTR_NAME_FLIP, 1))
+++    if (forward->frec_src.encode_bitmap != 0 &&
+++	!extract_name(header, n, NULL, (char *)&forward->frec_src.encode_bitmap, EXTR_NAME_FLIP, 1))
++     return;
++       
++ #ifdef HAVE_DNSSEC
+diff --git a/package/network/services/dnsmasq/patches/004-Dont-pass-arbitrary-characters-hotplug-script.patch b/package/network/services/dnsmasq/patches/004-Dont-pass-arbitrary-characters-hotplug-script.patch
+new file mode 100644
+index 0000000..110e654
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/004-Dont-pass-arbitrary-characters-hotplug-script.patch
+@@ -0,0 +1,32 @@
++From 7a663fd46b9f63b3cc49b77b2dc50a1ed94c3428 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Sun, 9 Aug 2026 16:14:23 +0100
++Subject: [PATCH] Don't pass arbitrary characters to DNSMASQ_SUPPLIED_HOSTNAME.
++
++If the hostname supplied by a DHCPv4 client doesn't pass the
++test if being an allowed hostname (ie without metacharacters) it
++is ignored, but still passed to the environment variable
++DNSMASQ_SUPPLIED_HOSTNAME in the dhcp-script.
++
++Change this so that only valid hostnames appear in thos variable,
++to avoid security problems with scripts that son't sanitise.
++
++This brings DHCPv4 behaviour in line with DHCPv6.
++
++Thanks to Daniel Birtwhistle for spotting the problem.
++---
++ src/rfc2131.c | 3 ++-
++ 1 file changed, 2 insertions(+), 1 deletion(-)
++
++--- a/src/rfc2131.c
+++++ b/src/rfc2131.c
++@@ -1611,7 +1611,8 @@ size_t dhcp_reply(struct dhcp_context *c
++ 		  lease->extradata_size = lease->extradata_len = 0;
++ 		  
++ 		  add_extradata_opt(lease, option_find(mess, sz, OPTION_VENDOR_ID, 1));
++-		  add_extradata_opt(lease, option_find(mess, sz, OPTION_HOSTNAME, 1));
+++		  lease_add_extradata(lease, (unsigned char *)client_hostname, 
+++			      client_hostname ? strlen(client_hostname) : 0, 0);
++ 		  add_extradata_opt(lease, oui);
++ 		  add_extradata_opt(lease, serial);
++ 		  add_extradata_opt(lease, class);
+diff --git a/package/network/services/dnsmasq/patches/005-fix-severe-SIGHUP-reload-slowdown.patch b/package/network/services/dnsmasq/patches/005-fix-severe-SIGHUP-reload-slowdown.patch
+new file mode 100644
+index 0000000..f57d697
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/005-fix-severe-SIGHUP-reload-slowdown.patch
+@@ -0,0 +1,98 @@
++From a9cb3971c695e0132f52a225b80c604ed47864f3 Mon Sep 17 00:00:00 2001
++From: Pank <pank@pank.org>
++Date: Wed, 2 Sep 2026 11:50:00 +0800
++Subject: [PATCH 1/1] Fix severe SIGHUP reload slowdown caused by store_name
++ quadratic search
++
++When reloading large hosts files (e.g. 1.7M addn-hosts entries) on SIGHUP,
++free_names() previously only reset block->last = 0 without unlinking or
++moving blocks to a spare pool. As a result, all existing blocks remained
++in hostblocks. When reloading, the head block was filled first and stayed
++at the head while full, forcing store_name() to linearly traverse all
++previously filled blocks for every subsequent name insertion. This resulted
++in O(N^2) complexity, taking ~10 minutes for 1.7M records.
++
++Fix this by introducing nameblock_spare (matching config_spare / big_free
++spare pool semantics), moving freed blocks to the spare pool in free_names(),
++and restricting store_name() to only check the active head block before
++popping from nameblock_spare (or mallocing). This restores O(1) per-entry
++insertion and reduces reload time from 10 minutes to ~3 seconds.
++---
++ src/cache.c | 46 ++++++++++++++++++++++++++++++++--------------
++ 1 file changed, 32 insertions(+), 14 deletions(-)
++
++--- a/src/cache.c
+++++ b/src/cache.c
++@@ -217,6 +217,8 @@ static void free_config_crec(struct crec
++   config_spare  = p;
++ }
++ 
+++static struct nameblock *nameblock_spare = NULL;
+++
++ static char *store_name(unsigned int namelen, unsigned int index)
++ {
++   struct nameblock *block;
++@@ -225,21 +227,28 @@ static char *store_name(unsigned int nam
++   if (namelen > NAMEBLOCK_CHARS)
++     return NULL;
++   
++-  for (block = hostblocks; block; block = block->next)
++-    if (block->index == index && NAMEBLOCK_CHARS - block->last >= namelen)
++-      break;
+++  if (hostblocks && hostblocks->index == index && NAMEBLOCK_CHARS - hostblocks->last >= namelen)
+++    {
+++      ret = &hostblocks->data[hostblocks->last];
+++      hostblocks->last += namelen;
+++      return ret;
+++    }
+++
+++  if (nameblock_spare)
+++    {
+++      block = nameblock_spare;
+++      nameblock_spare = nameblock_spare->next;
+++    }
+++  else
+++    block = whine_malloc(sizeof(struct nameblock));
++ 
++-  if (!block && ((block = whine_malloc(sizeof(struct nameblock)))))
+++  if (block)
++     {
++       block->next = hostblocks;
++       block->index = index;
+++      block->last = namelen;
++       hostblocks = block;
++-    }
++-  
++-  if (block && NAMEBLOCK_CHARS - block->last >= namelen)
++-    {
++-      ret = &block->data[block->last];
++-      block->last += namelen;
+++      ret = &block->data[0];
++     }
++ 
++   return ret;
++@@ -247,11 +256,20 @@ static char *store_name(unsigned int nam
++ 
++ static void free_names(unsigned int index)
++ {
++-  struct nameblock *block;
+++  struct nameblock *block, *tmp, **up;
++ 
++-  for (block = hostblocks; block; block = block->next)
++-    if (index == UID_NONE || block->index == index)
++-      block->last = 0;
+++  for (up = &hostblocks, block = hostblocks; block; block = tmp)
+++    {
+++      tmp = block->next;
+++      if (index == UID_NONE || block->index == index)
+++	{
+++	  *up = tmp;
+++	  block->next = nameblock_spare;
+++	  nameblock_spare = block;
+++	}
+++      else
+++	up = &block->next;
+++    }
++ }
++ 
++ /* In most cases, we create the hash table once here by calling this with (hash_table == NULL)
+diff --git a/package/network/services/dnsmasq/patches/006-tune-store_name-fix-in-47864f3.patch b/package/network/services/dnsmasq/patches/006-tune-store_name-fix-in-47864f3.patch
+new file mode 100644
+index 0000000..5a9545f
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/006-tune-store_name-fix-in-47864f3.patch
+@@ -0,0 +1,39 @@
++From baf85a8f38aaa601eb8f05aee01adb5547d40888 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Wed, 2 Sep 2026 21:43:49 +0100
++Subject: [PATCH 1/1] Tune store_name() fix in
++ a9cb3971c695e0132f52a225b80c604ed47864f3
++
++By only checking the last-allocated block for space, the amount
++off unused memory on the system is increased. This patch alters
++things so that the 10 last-allocated blocks are checked. This
++stil avoids the O(n^2) explosion but should improve memory efficiency.
++---
++ src/cache.c | 12 ++++++++----
++ 1 file changed, 8 insertions(+), 4 deletions(-)
++
++--- a/src/cache.c
+++++ b/src/cache.c
++@@ -223,14 +223,18 @@ static char *store_name(unsigned int nam
++ {
++   struct nameblock *block;
++   char *ret = NULL;
+++  int i;
++ 
++   if (namelen > NAMEBLOCK_CHARS)
++     return NULL;
++-  
++-  if (hostblocks && hostblocks->index == index && NAMEBLOCK_CHARS - hostblocks->last >= namelen)
+++
+++  /* Check the first few blocks for possible space. This allows efficient memory usage
+++     without blowing up O(n^2) CPU usage  which the linked list gets long. */
+++  for (i = 10, block = hostblocks; i != 0 && block; block = block->next, i--)
+++    if (block->index == index && NAMEBLOCK_CHARS - block->last >= namelen)
++     {
++-      ret = &hostblocks->data[hostblocks->last];
++-      hostblocks->last += namelen;
+++      ret = &block->data[block->last];
+++      block->last += namelen;
++       return ret;
++     }
++ 
+diff --git a/package/network/services/dnsmasq/patches/007-Fix-heap-OOB-read-in-zone_status.patch b/package/network/services/dnsmasq/patches/007-Fix-heap-OOB-read-in-zone_status.patch
+new file mode 100644
+index 0000000..1b66dc7
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/007-Fix-heap-OOB-read-in-zone_status.patch
+@@ -0,0 +1,45 @@
++From f90df6c532fdcb3d0f9ed2d60cd53fd85856f2d3 Mon Sep 17 00:00:00 2001
++From: =?UTF-8?q?=E6=9C=B1=E8=80=80=E8=BE=89?= <zhuyaohui@stu.scu.edu.cn>
++Date: Thu, 1 Oct 2026 15:34:53 +0100
++Subject: [PATCH] Fix heap OOB read in zone_status()
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Credit to Yaohui Zhu (朱耀辉) for finding this.
++
++CNVD-C-2026-590208 applies.
++
++Summary
++
++zone_status() (src/dnssec.c:1867 in the 2.93 release; the same
++construct is in current git master, 2.93-29-gad92083) computes
++&name[name_start-2] in its backtrack loop without checking that
++name_start >= 2. When name_start == 1 the loop starts at name[-1]
++and dereferences it immediately; the guard (p != name) can never
++fire for p < name, so the scan walks backwards through the heap
++until it finds a '.' byte or hits an unmapped page. Under ASAN this
++is a deterministic heap-buffer-overflow READ; on a plain build the
++process dies with SIGSEGV.
++
++A single, ordinary query plus one crafted upstream reply is enough.
++My reproducer starts the ASAN binary with --dnssec and the root
++trust anchor, with a mock upstream; on the first query the mock
++answers with a captured crafted reply (a response carrying RRSIG(46),
++NSEC(47) with an empty/root owner name, and NSEC3(50) records in the
++authority section) and the process crashes on the first query.
++---
++ src/dnssec.c | 2 +-
++ 1 files changed, 1 insertion(+), 1 deletion(-)
++
++--- a/src/dnssec.c
+++++ b/src/dnssec.c
++@@ -1927,7 +1927,7 @@ static int zone_status(char *name, int c
++ 	    return STAT_INSECURE;
++ 	}
++ 
++-      if (name_start == 0)
+++      if (name_start <= 1)
++ 	break;
++ 
++       for (p = &name[name_start-2]; (*p != '.') && (p != name); p--);
+diff --git a/package/network/services/dnsmasq/patches/008-Fix-subdomain-test-in-find_soa.patch b/package/network/services/dnsmasq/patches/008-Fix-subdomain-test-in-find_soa.patch
+new file mode 100644
+index 0000000..23d291c
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/008-Fix-subdomain-test-in-find_soa.patch
+@@ -0,0 +1,25 @@
++From 7719737f3687a2e8e98d8ede31e4f1a006f2deea Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Fri, 16 Oct 2026 15:22:23 +0100
++Subject: [PATCH] Fix subdomain-test in find_soa()
++
++Do correct subdomain test, rather than a substring match.
++
++Thanks to Lucas Celant <lcelant@redhat.com> for spotting this.
++
++CVE-2026-93008 may apply.
++---
++ src/rfc1035.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++--- a/src/rfc1035.c
+++++ b/src/rfc1035.c
++@@ -560,7 +560,7 @@ static int find_soa(struct dns_header *h
++ 	  soa_len = strlen(daemon->workspacename);
++ 
++ 	  /* SOA must be for the name we're interested in. */
++-	  if (soa_len <= name_len && memcmp(daemon->workspacename, name + name_len - soa_len, soa_len) == 0)
+++	  if (hostname_issubdomain(daemon->workspacename, name) != 0)
++ 	    {
++ 	      int prefix = name_len - soa_len;
++ 	      
+diff --git a/package/network/services/dnsmasq/patches/009-Improve-resistance-to-many-simultaneous-TCP-connecti.patch b/package/network/services/dnsmasq/patches/009-Improve-resistance-to-many-simultaneous-TCP-connecti.patch
+new file mode 100644
+index 0000000..0fdc166
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/009-Improve-resistance-to-many-simultaneous-TCP-connecti.patch
+@@ -0,0 +1,152 @@
++From 11493fe2186f837aeda74e8bf7fae8b92773a498 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Fri, 16 Oct 2026 20:58:00 +0100
++Subject: [PATCH] Improve resistance to many simultaneous TCP connections.
++
++Dnsmasq limits the number of simultaneous TCP connections,
++to avoid resource-exhaustion attacks. Once the limit if reached,
++dnsmasq stops accepting TCP connections from the kernel.
++
++When doing dnssec validation, the same resources are used to
++handle internally generated queries with large answers
++needed to validate incoming queries which can still arrive via UDP.
++If a dnsmasq daemon has reached the limit on incoming
++TCP connections then these queries will fail to validate needlessly.
++
++Bump the number of TCP-process resources by 50% when dnssec validation
++is enabled, and reserve the extra 50% only for internally-generated
++dnssec validation queries. This allows validation to continue even
++when dnsmasq is ignoring new TCP requests.
++
++Thanks to Lucas Celant <lcelant@redhat.com> for spotting this.
++
++CVE-2026-93007 may apply.
++---
++ src/dnsmasq.c | 33 ++++++++++++++++++++++++---------
++ src/dnsmasq.h |  3 ++-
++ 2 files changed, 26 insertions(+), 10 deletions(-)
++
++--- a/src/dnsmasq.c
+++++ b/src/dnsmasq.c
++@@ -140,6 +140,9 @@ int main (int argc, char **argv)
++       /* one char flag per possible RR in answer section (may get extended). */
++       daemon->rr_status_sz = 64;
++       daemon->rr_status = safe_malloc(sizeof(*daemon->rr_status) * daemon->rr_status_sz);
+++      /* Increase TCP process slots by half, and reserve the extra for validation-to-tcp use only. */
+++      daemon->dnssec_tcp_slot_reserved = daemon->max_procs/2;
+++      daemon->max_procs += daemon->dnssec_tcp_slot_reserved;
++     }
++ #endif
++   
++@@ -427,7 +430,8 @@ int main (int argc, char **argv)
++ 
++       daemon->tcp_pids = safe_malloc(daemon->max_procs*sizeof(pid_t));
++       daemon->tcp_pipes = safe_malloc(daemon->max_procs*sizeof(int));
++-
+++      daemon->tcp_type = safe_malloc(daemon->max_procs);
+++      
++       for (i = 0; i < daemon->max_procs; i++)
++ 	daemon->tcp_pipes[i] = -1;
++     }
++@@ -1652,7 +1656,11 @@ static void async_event(int pipe, time_t
++ 		  
++ 		  /* tcp_pipes == -1 && tcp_pids == 0 required to free slot */
++ 		  if (daemon->tcp_pipes[i] == -1)
++-		    daemon->metrics[METRIC_TCP_CONNECTIONS]--;
+++		    {
+++		      if (daemon->tcp_type[i])
+++			 daemon->dnssec_tcp_slot_reserved++;
+++		      daemon->metrics[METRIC_TCP_CONNECTIONS]--;
+++		    }
++ 		}
++ 	break;
++ 	
++@@ -1888,7 +1896,7 @@ static void set_dns_listeners(void)
++   struct serverfd *serverfdp;
++   struct listener *listener;
++   struct randfd_list *rfl;
++-  int i;
+++  int i, j;
++   
++   for (serverfdp = daemon->sfds; serverfdp; serverfdp = serverfdp->next)
++     poll_listen(serverfdp->fd, POLLIN);
++@@ -1902,8 +1910,8 @@ static void set_dns_listeners(void)
++     poll_listen(rfl->rfd->fd, POLLIN);
++   
++   /* check to see if we have free tcp process slots. */
++-  for (i = daemon->max_procs - 1; i >= 0; i--)
++-    if (daemon->tcp_pids[i] == 0 && daemon->tcp_pipes[i] == -1)
+++  for (j = 0, i = daemon->max_procs - 1; i >= 0; i--)
+++    if (daemon->tcp_pids[i] == 0 && daemon->tcp_pipes[i] == -1 && ++j > daemon->dnssec_tcp_slot_reserved)
++       break;
++ 
++   for (listener = daemon->listeners; listener; listener = listener->next)
++@@ -1930,7 +1938,7 @@ static void check_dns_listeners(time_t n
++   struct serverfd *serverfdp;
++   struct listener *listener;
++   struct randfd_list *rfl;
++-  int i;
+++  int i, j;
++   
++   /* Note that handling events here can create or destroy fds and
++      render the result of the last poll() call invalid. Once
++@@ -1955,7 +1963,11 @@ static void check_dns_listeners(time_t n
++ 	      daemon->tcp_pipes[i] = -1;	
++ 	      /* tcp_pipes == -1 && tcp_pids == 0 required to free slot */
++ 	      if (daemon->tcp_pids[i] == 0)
++-		daemon->metrics[METRIC_TCP_CONNECTIONS]--;
+++		{
+++		  daemon->metrics[METRIC_TCP_CONNECTIONS]--;
+++		  if (daemon->tcp_type[i])
+++		    daemon->dnssec_tcp_slot_reserved++;
+++		}
++ 	    }
++ 	  return;
++ 	}
++@@ -1995,8 +2007,8 @@ static void check_dns_listeners(time_t n
++      at least one a poll() time, that we still do.
++      There may be more waiting connections after
++      poll() returns then free process slots. */
++-  for (i = daemon->max_procs - 1; i >= 0; i--)
++-    if (daemon->tcp_pids[i] == 0 && daemon->tcp_pipes[i] == -1)
+++  for (j = 0,i = daemon->max_procs - 1; i >= 0; i--)
+++    if (daemon->tcp_pids[i] == 0 && daemon->tcp_pipes[i] == -1 && ++j > daemon->dnssec_tcp_slot_reserved)
++       break;
++ 
++   if (i >= 0)
++@@ -2159,6 +2171,7 @@ static void do_tcp_connection(struct lis
++ 
++ 	  daemon->tcp_pids[slot] = p;
++ 	  daemon->tcp_pipes[slot] = pipefd[0];
+++	  daemon->tcp_type[slot] = 0;
++ 	  daemon->metrics[METRIC_TCP_CONNECTIONS]++;
++ 	  if (daemon->metrics[METRIC_TCP_CONNECTIONS] > daemon->max_procs_used)
++ 	    daemon->max_procs_used = daemon->metrics[METRIC_TCP_CONNECTIONS];
++@@ -2280,6 +2293,8 @@ int swap_to_tcp(struct frec *forward, ti
++ 	  /* i holds index of free slot */
++ 	  daemon->tcp_pids[i] = p;
++ 	  daemon->tcp_pipes[i] = pipefd[0];
+++	  daemon->tcp_type[i] = 1;
+++	  daemon->dnssec_tcp_slot_reserved--;
++ 	  daemon->metrics[METRIC_TCP_CONNECTIONS]++;
++ 	  if (daemon->metrics[METRIC_TCP_CONNECTIONS] > daemon->max_procs_used)
++ 	    daemon->max_procs_used = daemon->metrics[METRIC_TCP_CONNECTIONS];
++--- a/src/dnsmasq.h
+++++ b/src/dnsmasq.h
++@@ -1295,6 +1295,7 @@ extern struct daemon {
++   int    fd_save;          /*      "        "        */
++   pid_t *tcp_pids;
++   int *tcp_pipes;
+++  char *tcp_type;
++   int pipe_to_parent;
++   int numrrand;
++   struct randfd *randomsocks;
++@@ -1354,7 +1355,7 @@ extern struct daemon {
++   /* file for packet dumps. */
++   int dumpfd;
++ #endif
++-  int max_procs;
+++  int max_procs, dnssec_tcp_slot_reserved;
++   uint max_procs_used;
++ } *daemon;
++ 
+diff --git a/package/network/services/dnsmasq/patches/010-Fix-logic-error-in-TFTP-caching.patch b/package/network/services/dnsmasq/patches/010-Fix-logic-error-in-TFTP-caching.patch
+new file mode 100644
+index 0000000..0c3ae3a
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/010-Fix-logic-error-in-TFTP-caching.patch
+@@ -0,0 +1,31 @@
++From cdbfb972276ca3d07bec9246f57be8cd7c7d5478 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Fri, 16 Oct 2026 22:33:51 +0100
++Subject: [PATCH] Fix logic error in TFTP caching.
++
++The TFTP subsystem prefetches data from disk. If a TFTP transfer
++is freed, and a new one allocated the same memory, then previously
++prefetched data could be wrongly supplied.
++
++Thanks to Lucas Celant <lcelant@redhat.com> for spotting this.
++
++CVE-2026-93006 may apply.
++---
++ src/tftp.c | 6 ++++++
++ 1 file changed, 6 insertions(+)
++
++--- a/src/tftp.c
+++++ b/src/tftp.c
++@@ -838,6 +838,12 @@ static void free_transfer(struct tftp_tr
++       close(transfer->file->fd);
++       free(transfer->file);
++     }
+++
+++  /* freeing this transfer and then allocating a new one
+++     may result in the same memory, but the contents of
+++     the transfer is no longer valid to cache. */
+++  if (daemon->srv_save == transfer)
+++    daemon->srv_save = NULL;
++   
++   free(transfer);
++ }
+diff --git a/package/network/services/dnsmasq/patches/011-Fix-off-by-one-bounds-check-in-DHCPv6-FQDN-option.patch b/package/network/services/dnsmasq/patches/011-Fix-off-by-one-bounds-check-in-DHCPv6-FQDN-option.patch
+new file mode 100644
+index 0000000..45cabf0
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/011-Fix-off-by-one-bounds-check-in-DHCPv6-FQDN-option.patch
+@@ -0,0 +1,23 @@
++From a627a7847ffa50eefedfe8cf842522a2c12e36c4 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Fri, 16 Oct 2026 23:04:00 +0100
++Subject: [PATCH] Fix off-by-one bounds check in DHCPv6 FQDN option.
++
++Thanks to Lucas Celant <lcelant@redhat.com> for spotting this.
++
++CVE-2026-93009 may apply.
++---
++ src/rfc3315.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++--- a/src/rfc3315.c
+++++ b/src/rfc3315.c
++@@ -502,7 +502,7 @@ static int dhcp6_no_relay(struct state *
++  
++        state->fqdn_flags &= ~0x04;
++ 
++-       if (len != 0 && len < 255)
+++       if (len >= 1 && len < 255)
++ 	 {
++ 	   unsigned char *pp, *op = opt6_ptr(opt, 1);
++ 	   char *pq = daemon->dhcp_buff;
+diff --git a/package/network/services/dnsmasq/patches/012-Fix-DNS-name-buffer-overflow.patch b/package/network/services/dnsmasq/patches/012-Fix-DNS-name-buffer-overflow.patch
+new file mode 100644
+index 0000000..8500b8c
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/012-Fix-DNS-name-buffer-overflow.patch
+@@ -0,0 +1,84 @@
++From 145abca7f62a7744fb9aa742ac71e1c10af4cda7 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Sat, 17 Oct 2026 01:05:16 +0100
++Subject: [PATCH] Fix DNS name buffer overflow.
++
++There are a couple of instances in the DNSSEC validation code where
++the code steps along a DNS name to remove some number if left-hand
++labels and replace them with * to make a wildcard. The name then
++gets passed to to_wire() to translate it in-place to the wire format.
++
++If external parameters dictate that all the labels are removed, and the name
++is of exactly the maximum size, then this causes to_wire() to overwrite the
++buffer by one byte.
++
++Having created the wildcard, move it to the start of the buffer to avoid
++this problem.
++
++Thanks to Lucas Celant <lcelant@redhat.com> for spotting this.
++
++CVE-2026-93011 may apply.
++---
++ src/dnssec.c | 21 ++++++++++++---------
++ 1 file changed, 12 insertions(+), 9 deletions(-)
++
++--- a/src/dnssec.c
+++++ b/src/dnssec.c
++@@ -486,7 +486,6 @@ static int validate_rrset(time_t now, st
++       int i, wire_len, sig_len;
++       const struct nettle_hash *hash;
++       void *ctx;
++-      char *name_start;
++       u32 nsigttl, ttl, orig_ttl;
++ 
++       failflags &= ~DNSSEC_FAIL_NOSIG;
++@@ -576,13 +575,13 @@ static int validate_rrset(time_t now, st
++ 	  if (!extract_name(header, plen, &p, name, EXTR_NAME_EXTRACT, 10)) 
++ 	    return STAT_BOGUS;
++ 
++-	  name_start = name;
++-	  
++ 	  /* if more labels than in RRsig name, hash *.<no labels in rrsig labels field>  4035 5.3.2 */
++ 	  /* If the name is already the wildcard, we're not going to change it. */
++ 	  if (labels < name_labels &&
++-	      !(name_labels - labels == 1 && name_start[0] == '*' && name_start[1] == '.'))
+++	      !(name_labels - labels == 1 && name[0] == '*' && name[1] == '.'))
++ 	    {
+++	      char *name_start = name;
+++
++ 	      for (j = name_labels - labels; j != 0; j--)
++ 		{
++ 		  while (*name_start != '.' && *name_start != 0)
++@@ -595,11 +594,13 @@ static int validate_rrset(time_t now, st
++ 		*wildcard_offset_out = name_start - name + 1;
++ 	      
++ 	      name_start--;
++-	      *name_start = '*';	      
+++	      *name_start = '*';
+++	      /* move our name to the start of the buffer to avoid pathalogical cases over-running the end in to_wire(). */
+++	      memmove(name, name_start, strlen(name_start) + 1);	      
++ 	    }
++-	  
++-	  wire_len = to_wire(name_start);
++-	  hash->update(ctx, (unsigned int)wire_len, (unsigned char *)name_start);
+++
+++	  wire_len = to_wire(name);
+++	  hash->update(ctx, (unsigned int)wire_len, (unsigned char *)name);
++ 	  hash->update(ctx, 4, p); /* class and type */
++ 	  hash->update(ctx, 4, (unsigned char *)&nsigttl);
++ 
++@@ -1687,11 +1688,13 @@ static int prove_non_existence_nsec3(str
++       
++       wildcard--;
++       *wildcard = '*';
+++      /* move our name to the start of the buffer to avoid pathalogical cases over-running the end in to_wire(). */
+++      memmove(name, wildcard, strlen(wildcard) + 1);
++       
++       if (dec_counter(validate_counter, NULL))
++ 	return DNSSEC_FAIL_WORK;
++       
++-      if ((digest_len = hash_name(wildcard, &digest, hash, salt, salt_len, iterations)) == 0)
+++      if ((digest_len = hash_name(name, &digest, hash, salt, salt_len, iterations)) == 0)
++ 	return DNSSEC_FAIL_NONSEC;
++       
++       if (!check_nsec3_coverage(header, plen, digest_len, digest, type, workspace1, workspace2, nsecs, nsec_count, NULL, 1))
+diff --git a/package/network/services/dnsmasq/patches/013-Fix-OOB-heap-write-in-blockdata_read.patch b/package/network/services/dnsmasq/patches/013-Fix-OOB-heap-write-in-blockdata_read.patch
+new file mode 100644
+index 0000000..8089b55
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/013-Fix-OOB-heap-write-in-blockdata_read.patch
+@@ -0,0 +1,157 @@
++From 738c0499881fdd046f4793ec99fdc945298cd152 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Tue, 20 Oct 2026 23:19:11 +0100
++Subject: [PATCH] Fix OOB heap write in blockdata_read()
++
++A flaw in the blockdata_read() function allows an attacker to overflow
++heap buffers. If memory allocation fails whilst reading data from
++an IPC pipe, some data is left unread in the pipe. This has the effect of
++desynchronising further reads from the pipe and allows an attacker
++to overflow a heap buffer.
++
++Note that the attack depends on running the dnsmasq process out of memory
++so that calls to malloc() begin to fail. This is difficult to do on
++most platforms, unless a small ulimit is set on the size of the
++dnsmasq process. This makes practical attacks somewhat difficult.
++
++Thanks to Michel Belleau for finding and characterising this vulnerability.
++---
++ src/blockdata.c | 71 +++++++++++++++++++++++++++++++++----------------
++ src/cache.c     | 15 ++++++++---
++ 2 files changed, 60 insertions(+), 26 deletions(-)
++
++--- a/src/blockdata.c
+++++ b/src/blockdata.c
++@@ -16,7 +16,9 @@
++ 
++ #include "dnsmasq.h"
++ 
++-static struct blockdata *keyblock_free;
+++static struct blockdata *new_block(void);
+++
+++static struct blockdata *keyblock_free, *fallback;
++ static unsigned int blockdata_count, blockdata_hwm, blockdata_alloced;
++ 
++ static void add_blocks(int n)
++@@ -48,7 +50,11 @@ void blockdata_init(void)
++   /* Note that daemon->cachesize is enforced to have non-zero size if OPT_DNSSEC_VALID is set */  
++   if (option_bool(OPT_DNSSEC_VALID))
++     add_blocks(daemon->cachesize);
++-}
+++
+++  /* make sure we have one block to fall back on. */
+++  if (!(fallback = new_block()))
+++    die(_("Blockdata init: no memory"), NULL, EC_MISC);
+++ }
++ 
++ void blockdata_report(void)
++ {
++@@ -84,36 +90,47 @@ static struct blockdata *blockdata_alloc
++   struct blockdata *block, *ret = NULL;
++   struct blockdata **prev = &ret;
++   size_t blen;
++-
++-  do
+++  int fail;
+++  
+++  for (fail = 0; len != 0; len -= blen)
++     {
++-      if (!(block = new_block()))
++-	{
++-	  /* failed to alloc, free partial chain */
++-	  blockdata_free(ret);
++-	  return NULL;
++-	}
+++       blen = len > KEYBLOCK_LEN ? KEYBLOCK_LEN : len;
++ 
++-      if ((blen = len > KEYBLOCK_LEN ? KEYBLOCK_LEN : len) > 0)
+++       if (!fail)
++ 	{
++-	  if (data)
+++	  if ((block = new_block()))
++ 	    {
++-	      memcpy(block->key, data, blen);
++-	      data += blen;
+++	      *prev = block;
+++	      prev = &block->next;
++ 	    }
++-	  else if (!read_write(fd, block->key, blen, RW_READ))
+++	  else
++ 	    {
++-	      /* failed read free partial chain */
++-	      blockdata_free(ret);
++-	      return NULL;
+++	      /* Failed to alloc, use the pre-allocated fall-back. 
+++		 This allows us to always read the specified amount of data from the fd. */
+++	      fail = 1;
+++	      block = fallback;
++ 	    }
++ 	}
++-      
++-      len -= blen;
++-      *prev = block;
++-      prev = &block->next;
++-    } while (len != 0);
++-  
+++
+++       if (data)
+++	 {
+++	   memcpy(block->key, data, blen);
+++	   data += blen;
+++	 }
+++       else if (!read_write(fd, block->key, blen, RW_READ))
+++	 {
+++	   fail = 1;
+++	   break;
+++	 }
+++    }
+++  
+++  if (fail)
+++    {
+++      /* failed, free partial chain */
+++      blockdata_free(ret);
+++      return NULL;
+++    }
+++
++   return ret;
++ }
++ 
++@@ -235,6 +252,14 @@ void blockdata_write(struct blockdata *b
++     }
++ }
++ 
+++/* NOTE: this can fail (NULL return) for three possible reasons.
+++   1) len == 0 - trivial
+++   2) end of stream. 
+++   3) malloc failure when allocating blocks.
+++
+++   Unless EOF is encountered, len octets will always be read from the stream,
+++   even in memory allocation fails.
+++*/
++ struct blockdata *blockdata_read(int fd, size_t len)
++ {
++   return blockdata_alloc_real(fd, NULL, len);
++--- a/src/cache.c
+++++ b/src/cache.c
++@@ -1039,9 +1039,18 @@ int cache_recv_insert(time_t now, int fd
++ 		unsigned short class = C_IN;
++ 		struct blockdata *block = NULL;
++ 
++-		if ((flags & F_RR) && !(flags & F_NEG) && (flags & F_KEYTAG)
++-		    && !(block = addr.rrblock.rrdata = blockdata_read(fd, addr.rrblock.datalen)))
++-		  continue;
+++		/* Note that blockdata_read() can return NULL either
+++		   because the stream ended, OR memory allocation failed.
+++		   We continue here rather than returning 0 to finish draining 
+++		   the pipe in the second case. If the stream ended, the read
+++		   of the next length at the top of the loop will fail
+++		   and we'll return 0 there. */
+++		if (flags & F_RR)
+++		  {
+++		    if (!(flags & F_NEG) && (flags & F_KEYTAG) &&
+++			!(block = addr.rrblock.rrdata = blockdata_read(fd, addr.rrblock.datalen)))
+++		      continue;
+++		  }
++ #ifdef HAVE_DNSSEC
++ 		else if (flags & F_DNSKEY)
++ 		  {
+diff --git a/package/network/services/dnsmasq/patches/014-Fix-checks-TFTP-filenames-avoid-directory-escape.patch b/package/network/services/dnsmasq/patches/014-Fix-checks-TFTP-filenames-avoid-directory-escape.patch
+new file mode 100644
+index 0000000..1d8e95c
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/014-Fix-checks-TFTP-filenames-avoid-directory-escape.patch
+@@ -0,0 +1,44 @@
++From 2463798e0322e1586d16970e7d5f60fd7a864f29 Mon Sep 17 00:00:00 2001
++From: Mario Madersbacher <mario.madersbacher.2008@gmail.com>
++Date: Mon, 26 Oct 2026 21:46:00 +0000
++Subject: [PATCH] Fix checks on TFTP filenames to avoid directory escape.
++
++Commit d152e81 which fixed escape via pathname of the form "file/.."
++introduced a new bug in which pathnames of the form "file/..dir/.."
++are not caught.
++
++Note that to be a practical attack, a directory with name
++"..somename" has to exist the correct place in the tree.
++This seems unlikely on most systems, and a it's difficult to see
++how an attacker could create such a directory and not already have
++the read access that it gives them.
++
++Thanks to Mario Madersbacher for spotting this, and supplying a very
++complete report and patch.
++---
++ src/tftp.c | 13 ++++++++++---
++ 1 file changed, 10 insertions(+), 3 deletions(-)
++
++--- a/src/tftp.c
+++++ b/src/tftp.c
++@@ -547,10 +547,17 @@ static struct tftp_file *check_tftp_file
++   /* trick to ban moving out of the subtree */
++   if (prefix)
++     {
++-      char *suspect = strstr(namebuff, "/..");
+++      char *suspect = namebuff;
++ 
++-      if (suspect && (suspect[3] == '/' || suspect[3] == 0))
++-        goto perm;
+++      /* Every occurrence has to be checked: a harmless leading match
+++         such as "/..data" otherwise hides a later "/../" from here. */
+++      while ((suspect = strstr(suspect, "/..")))
+++        {
+++          if (suspect[3] == '/' || suspect[3] == 0)
+++            goto perm;
+++
+++          suspect += 3;
+++        }
++     }
++   
++   if ((fd = open(namebuff, O_RDONLY)) == -1)
+diff --git a/package/network/services/dnsmasq/patches/015-Return-empty-block-from-blockdata-alloc-zero-len.patch b/package/network/services/dnsmasq/patches/015-Return-empty-block-from-blockdata-alloc-zero-len.patch
+new file mode 100644
+index 0000000..c09bfe3
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/015-Return-empty-block-from-blockdata-alloc-zero-len.patch
+@@ -0,0 +1,48 @@
++From 10fbc39cf57220eb93f61ce282d7561750f8d29d Mon Sep 17 00:00:00 2001
++From: DL6ER <dl6er@dl6er.de>
++Date: Mon, 26 Oct 2026 19:52:32 +0100
++Subject: [PATCH] Return an empty block from blockdata_alloc() for zero length.
++
++738c049 turned the allocation loop in blockdata_alloc_real() from
++do/while into for, so a zero length now returns NULL. find_soa() and
++extract_addresses() start the chain for an RR with
++blockdata_alloc(NULL, 0) and fill it with blockdata_expand(), so they
++now fail on every SOA and every RR that is not an address, e.g., MX,
++SRV, or SVCB, and those answers are no longer cached. A zero-length
++RR also no longer survives cache_recv_insert().
++
++Allocate one empty block for zero length, as before.
++
++Signed-off-by: DL6ER <dl6er@dl6er.de>
++---
++ src/blockdata.c | 12 ++++++++----
++ 1 file changed, 8 insertions(+), 4 deletions(-)
++
++--- a/src/blockdata.c
+++++ b/src/blockdata.c
++@@ -91,6 +91,11 @@ static struct blockdata *blockdata_alloc
++   struct blockdata **prev = &ret;
++   size_t blen;
++   int fail;
+++
+++  /* Zero length still gives one empty block, blockdata_alloc(NULL, 0)
+++     is how callers start a chain to add to with blockdata_expand(). */
+++  if (len == 0)
+++    return new_block();
++   
++   for (fail = 0; len != 0; len -= blen)
++     {
++@@ -252,10 +257,9 @@ void blockdata_write(struct blockdata *b
++     }
++ }
++ 
++-/* NOTE: this can fail (NULL return) for three possible reasons.
++-   1) len == 0 - trivial
++-   2) end of stream. 
++-   3) malloc failure when allocating blocks.
+++/* NOTE: this can fail (NULL return) for two possible reasons.
+++   1) end of stream. 
+++   2) malloc failure when allocating blocks.
++ 
++    Unless EOF is encountered, len octets will always be read from the stream,
++    even in memory allocation fails.
+diff --git a/package/network/services/dnsmasq/patches/016-Fix-race-in-TCP-process-to-parent-pipe.patch b/package/network/services/dnsmasq/patches/016-Fix-race-in-TCP-process-to-parent-pipe.patch
+new file mode 100644
+index 0000000..463be0d
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/016-Fix-race-in-TCP-process-to-parent-pipe.patch
+@@ -0,0 +1,149 @@
++From 295d5467055ecdbad118748fde788c13d2966887 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Mon, 23 Nov 2026 16:29:17 +0000
++Subject: [PATCH] Fix race in TCP-process to parent pipe.
++
++The pipe from a TCP handler process to the main dnsmasq process
++is used to return information back to the main process, normally
++RRsets for caching, but other messages too. This all normally happens
++synchronously, but there's one situation where this is not true.
++
++If the TCP handler process last for too long, it is reaped by ALARM
++signal, and if the TCP handler process is working on DNSSEC
++validation which started in UDP mode, but got promoted to TCP,
++then a report of that fact gets sent to the main process so that
++the blocked UDP query can be released to fail. By it's nature this
++happens asynchronously and if the alarm signal interrupts whilst
++another message is being send down the pipe, the two messages get
++interleaved and garbage results. If this happens by accident
++the usual result to a crash, but it could be manipulated by an
++attacker to poison the cache or overwrite random memory.
++
++The fix is to block the alarm signals whilst other processes
++are sending messages down the pipe.
++
++Thanks to Daniel Wade for finding and analysing this problem.
++---
++ src/cache.c   |  2 ++
++ src/dnsmasq.c | 23 +++++++++++++++++++++--
++ src/dnsmasq.h |  1 +
++ src/rfc1035.c | 12 ++++++++++--
++ 4 files changed, 34 insertions(+), 4 deletions(-)
++
++--- a/src/cache.c
+++++ b/src/cache.c
++@@ -872,6 +872,7 @@ void cache_end_insert(void)
++   if (daemon->pipe_to_parent != -1)
++     {
++       unsigned char op = PIPE_OP_INSERT;
+++      pipe_hold_alarm(1);
++       read_write(daemon->pipe_to_parent, &op, sizeof(op), RW_WRITE);
++     }
++ 
++@@ -935,6 +936,7 @@ void cache_end_insert(void)
++     {
++       ssize_t m = -1;
++       read_write(daemon->pipe_to_parent, (unsigned char *)&m, sizeof(m), RW_WRITE);
+++      pipe_hold_alarm(0);
++     }
++ }
++ 
++--- a/src/dnsmasq.c
+++++ b/src/dnsmasq.c
++@@ -1368,7 +1368,7 @@ static void sig_handler(int sig)
++ 	  else
++ 	    {
++ 	      /* udp_to_tcp transfer.
++-		 If daemon->header_to_tcp is NULL the waiting is over and
+++		 If daemon->header_to_tcp is NULL we're in debug mode and
++ 		 we can let things take their course, otherwise, send a failure
++ 		 return down the pipe to unblock the UDP transaction and kill
++ 		 the process. */
++@@ -1437,6 +1437,17 @@ void send_alarm(time_t event, time_t now
++     }
++ }
++ 
+++
+++/* Don't let the alarm handler interleave messages on the parent pipe. */
+++void pipe_hold_alarm(int hold)
+++{
+++  sigset_t set;
+++
+++  sigemptyset(&set);
+++  sigaddset(&set, SIGALRM);
+++  sigprocmask(hold ? SIG_BLOCK : SIG_UNBLOCK, &set, NULL);
+++}
+++
++ void queue_event(int event)
++ {
++   send_event(pipewrite, event, 0, NULL);
++@@ -2221,7 +2232,9 @@ static void do_tcp_connection(struct lis
++   if (!option_bool(OPT_DEBUG))
++     {
++ #ifdef HAVE_DNSSEC
+++       pipe_hold_alarm(1);
++        cache_update_hwm(); /* Sneak out possibly updated crypto HWM values. */
+++       pipe_hold_alarm(0);
++ #endif
++ 
++       close(daemon->pipe_to_parent);
++@@ -2337,6 +2350,8 @@ int swap_to_tcp(struct frec *forward, ti
++      {
++        unsigned char op = PIPE_OP_RESULT;
++ 
+++       pipe_hold_alarm(1); /* Released below, once the pipe is closed. */
+++
++        /* tell our parent we're done, and what the result was then exit. */
++        read_write(daemon->pipe_to_parent, &op, sizeof(op), RW_WRITE);
++        read_write(daemon->pipe_to_parent, (unsigned char *)&status, sizeof(status), RW_WRITE);
++@@ -2352,7 +2367,11 @@ int swap_to_tcp(struct frec *forward, ti
++        cache_update_hwm(); /* Sneak out possibly updated crypto HWM values. */
++               
++        close(daemon->pipe_to_parent);
++-       
+++       /* Nothing more goes up the pipe. Let the alarm in again, so a log
+++	  socket that never drains can't hold us in flush_log() for ever.
+++	  With forward_to_tcp clear, the handler just exits. */
+++       daemon->forward_to_tcp = NULL;
+++       pipe_hold_alarm(0);
++        flush_log();
++        _exit(0);
++      }
++--- a/src/dnsmasq.h
+++++ b/src/dnsmasq.h
++@@ -1383,6 +1383,7 @@ void cache_end_insert(void);
++ void cache_start_insert(void);
++ unsigned int cache_remove_uid(const unsigned int uid);
++ int cache_recv_insert(time_t now, int fd);
+++void pipe_hold_alarm(int hold);
++ #ifdef HAVE_DNSSEC
++ void cache_update_hwm(void);
++ #endif
++--- a/src/rfc1035.c
+++++ b/src/rfc1035.c
++@@ -1007,7 +1007,11 @@ int extract_addresses(struct dns_header
++ 		      if (ipsets)
++ 			{
++ 			  if (daemon->pipe_to_parent != -1)
++-			    cache_send_ipset(PIPE_OP_IPSET, ipsets, flags, &addr);
+++			    {
+++			      pipe_hold_alarm(1);
+++			      cache_send_ipset(PIPE_OP_IPSET, ipsets, flags, &addr);
+++			      pipe_hold_alarm(0);
+++			    }
++ 			  else
++ 			    for (ipsets_cur = ipsets->sets; *ipsets_cur; ipsets_cur++)
++ 			      if (add_to_ipset(*ipsets_cur, &addr, flags, 0) == 0)
++@@ -1018,7 +1022,11 @@ int extract_addresses(struct dns_header
++ 		      if (nftsets)
++ 			{
++ 			  if (daemon->pipe_to_parent != -1)
++-			    cache_send_ipset(PIPE_OP_NFTSET, nftsets, flags, &addr);
+++			    {
+++			      pipe_hold_alarm(1);
+++			      cache_send_ipset(PIPE_OP_NFTSET, nftsets, flags, &addr);
+++			      pipe_hold_alarm(0);
+++			    }
++ 			  else
++ 			    for (nftsets_cur = nftsets->sets; *nftsets_cur; nftsets_cur++)
++ 			      if (add_to_nftset(*nftsets_cur, &addr, flags, 0) == 0)
+diff --git a/package/network/services/dnsmasq/patches/017-Fix-use-after-free-in-relay_upstream6.patch b/package/network/services/dnsmasq/patches/017-Fix-use-after-free-in-relay_upstream6.patch
+new file mode 100644
+index 0000000..4d29231
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/017-Fix-use-after-free-in-relay_upstream6.patch
+@@ -0,0 +1,45 @@
++From 9785e2ec41b9b4e9bac40608565f5a18d4035a17 Mon Sep 17 00:00:00 2001
++From: Georgi Steffenhagen <georgisteffenhagen@servertec.net>
++Date: Mon, 23 Nov 2026 20:27:17 +0100
++Subject: [PATCH] Fix use-after-free in relay_upstream6(). CVE-2026-133730
++
++relay_upstream6() takes a pointer to the Relay-forward header at the
++start of the output packet, then adds the client link-layer address
++and relay message options, and then writes the link-address into the
++header through that pointer, once for each relay. Adding the options
++makes expand_buf() move the packet buffer whenever the relayed message
++doesn't fit the buffer as it is, and the buffer starts out at 548
++bytes. The link-address is then written into memory which has been
++freed, and the packet goes out with an empty link-address.
++
++One DHCPv6 message of about 500 bytes or more arriving on an interface
++with --dhcp-relay configured is enough for that. With a normal build
++it takes a few messages of growing size to crash dnsmasq: the write
++lands on the heap's own bookkeeping in the freed block.
++
++Up to 2.86 the link-address was written before the options were
++added. Commit 7fbf1cc ("Improve the performance of DHCP relay.")
++moved it into the loop over the relays, so 2.87 is the first release
++with the problem.
++
++Find the header again once the packet is complete.
++
++Credit to Akin Yilmaz (DecompilerAI) and, independently,
++Georgi Steffenhagen <georgisteffenhagen@servertec.net> for finding this.
++---
++ src/rfc3315.c | 4 ++++
++ 1 file changed, 4 insertions(+)
++
++--- a/src/rfc3315.c
+++++ b/src/rfc3315.c
++@@ -2218,6 +2218,10 @@ int relay_upstream6(int iface_index, ssi
++   put_opt6(inbuff, sz);
++   end_opt6(o);
++   
+++  /* Adding the options above may have moved the packet buffer,
+++     so find the header again before writing to it below. */
+++  header = daemon->outpacket.iov_base;
+++  
++   for (; relay; relay = relay->next)
++     if (relay->iface_index != 0 && relay->iface_index == iface_index)
++       {
+diff --git a/package/network/services/dnsmasq/patches/018-Fix-use-after-free-in-send_ra_alias-for-large-router.patch b/package/network/services/dnsmasq/patches/018-Fix-use-after-free-in-send_ra_alias-for-large-router.patch
+new file mode 100644
+index 0000000..47f1c04
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/018-Fix-use-after-free-in-send_ra_alias-for-large-router.patch
+@@ -0,0 +1,51 @@
++From 34b9f9117fcf4b16f206898624e7decb950182d1 Mon Sep 17 00:00:00 2001
++From: Georgi Steffenhagen <georgisteffenhagen@servertec.net>
++Date: Mon, 23 Nov 2026 20:27:26 +0100
++Subject: [PATCH] Fix use-after-free in send_ra_alias() for large router
++ advertisements.
++
++send_ra_alias() has the same problem relay_upstream6() had. It keeps
++a pointer to the header of the router advertisement while prefixes and
++options are added to the packet, and afterwards sets the router
++lifetime and the M and O flags through it. If the advertisement
++doesn't fit the packet buffer as it is, expand_buf() has moved the
++buffer by then. The flags are set in memory which has been freed, and
++the advertisement goes out without them, so hosts which see it don't
++use DHCPv6.
++
++The buffer starts out at 548 bytes, so this takes an advertisement
++larger than that: many prefixes on one interface, or long lists of DNS
++servers or search domains. It happens each time an advertisement needs
++a larger buffer than any packet before it.
++
++Find the header again each time before writing to it.
++
++Credit to Georgi Steffenhagen (ServerTec IT Engineering) for
++finding and fixing this.
++---
++ src/radv.c | 7 +++++++
++ 1 file changed, 7 insertions(+)
++
++--- a/src/radv.c
+++++ b/src/radv.c
++@@ -400,6 +400,10 @@ static void send_ra_alias(time_t now, in
++ 	up = &context->next;
++     }
++     
+++  /* Adding the prefixes above may have moved the packet buffer,
+++     so find the header again before writing to it. */
+++  ra = daemon->outpacket.iov_base;
+++
++   /* If we're advertising only old prefixes, set router lifetime to zero. */
++   if (old_prefix && !parm.found_context)
++     ra->lifetime = htons(0);
++@@ -531,6 +535,9 @@ static void send_ra_alias(time_t now, in
++       put_opt6(&parm.link_local, IN6ADDRSZ);
++     }
++ 
+++  /* The options added since then may have moved the buffer again. */
+++  ra = daemon->outpacket.iov_base;
+++
++   /* set managed bits unless we're providing only RA on this link */
++   if (parm.managed)
++     ra->flags |= 0x80; /* M flag, managed, */
+diff --git a/package/network/services/dnsmasq/patches/019-connect-UDP-sockets-to-upstream-DNS-servers-to-mitig.patch b/package/network/services/dnsmasq/patches/019-connect-UDP-sockets-to-upstream-DNS-servers-to-mitig.patch
+new file mode 100644
+index 0000000..4f77300
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/019-connect-UDP-sockets-to-upstream-DNS-servers-to-mitig.patch
+@@ -0,0 +1,155 @@
++From cc32bce779f26abc6ade6b479ea15ae563b25cd1 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Sun, 29 Nov 2026 14:59:34 +0000
++Subject: [PATCH] connect() UDP sockets to upstream DNS servers to mitigate SAD
++ DNS attack.
++
++https://www.saddns.net/
++
++When making a socket to talk to an upstream DNS server via UDP,
++call connect() to bind the socket to receiving replies from only that
++one server. This mitigates the SAD poisoning attack.
++
++Note that in some circumstances, this will slightly increase resource
++use: previously, when forwarding the a query to multiple servers in
++parallel, one socket would commonly be used. Now, a socket has to be
++created and connect()ed for each server.
++---
++ src/forward.c | 53 +++++++++++++++++++++++++++------------------------
++ src/loop.c    |  3 +--
++ 2 files changed, 29 insertions(+), 27 deletions(-)
++
++--- a/src/forward.c
+++++ b/src/forward.c
++@@ -134,14 +134,6 @@ static void log_query_mysockaddr(unsigne
++     }
++ }
++ 
++-static void server_send(struct server *server, int fd,
++-			const void *header, size_t plen)
++-{
++-  while (retry_send(sendto(fd, header, plen, 0,
++-			   &server->addr.sa,
++-			   sa_len(&server->addr))));
++-}
++-
++ static int domain_no_rebind(char *domain)
++ {
++   struct rebind_domain *rbd;
++@@ -533,9 +525,8 @@ static void forward_query(int udpfd, uni
++ 	  if (option_bool(OPT_CONNTRACK))
++ 	    set_outgoing_mark(forward, fd);
++ #endif
++-	  if (retry_send(sendto(fd, (char *)header, plen, 0,
++-				&srv->addr.sa,
++-				sa_len(&srv->addr))))
+++	  /* fd is connect()ed by random_sock) */
+++	  if (retry_send(send(fd, (char *)header, plen, 0)))
++ 	    continue;
++ 	  
++ 	  if (errno == 0)
++@@ -1092,7 +1083,7 @@ static void dnssec_validate(struct frec
++ 		    set_outgoing_mark(orig, fd);
++ #endif
++ 
++-		  server_send(server, fd, header, nn);
+++		  while(retry_send(send(fd, (char *)header, nn, 0)));
++ 		  server->queries++;
++ #ifdef HAVE_DUMPFILE
++ 		  dump_packet_udp(DUMP_SEC_QUERY, (void *)header, (size_t)nn, NULL, &server->addr, fd);
++@@ -2821,6 +2812,8 @@ static int random_sock(struct server *s)
++ 
++   if ((fd = socket(s->source_addr.sa.sa_family, SOCK_DGRAM, 0)) != -1)
++     {
+++      int connecterr = 0;
+++     
++       /* We need to set IPV6ONLY so we can use the same ports
++ 	 for IPv4 and IPV6, otherwise, in restriced port situations,
++ 	 we can end up with all our available ports in use for 
++@@ -2828,27 +2821,37 @@ static int random_sock(struct server *s)
++       if (s->source_addr.sa.sa_family == AF_INET6)
++ 	{
++ 	  int opt = 1;
++-
+++	  
++ 	  if (setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &opt, sizeof(opt)) == -1)
++ 	    {
++ 	      close(fd);
++ 	      return -1;
++ 	    }
++ 	}
++-      
++-      if (local_bind(fd, &s->source_addr, s->interface, s->ifindex, 0))
+++
+++      if (connect(fd, &s->addr.sa, sa_len(&s->addr)) == -1)
+++	connecterr = 1;
+++      else if (local_bind(fd, &s->source_addr, s->interface, s->ifindex, 0))
++ 	return fd;
++ 
++       /* don't log errors due to running out of available ports, we handle those. */
++-      if (!sockaddr_isnull(&s->source_addr) || errno != EADDRINUSE)
+++      if (connecterr || !sockaddr_isnull(&s->source_addr) || errno != EADDRINUSE)
++ 	{
++-	  if (s->interface[0] == 0)
+++	  char *mess;
+++
+++	  if (connecterr)
+++	    mess = _("failed to connect server socket to %s: %s");
+++	  else
+++	    mess = _("failed to bind server socket to %s: %s");
+++
+++	  if (connecterr)
+++	    (void)prettyprint_addr(&s->addr, daemon->addrbuff);
+++	  else if (s->interface[0] == 0)
++ 	    (void)prettyprint_addr(&s->source_addr, daemon->addrbuff);
++ 	  else
++ 	    safe_strncpy(daemon->addrbuff, s->interface, ADDRSTRLEN);
++ 	  
++-	  my_syslog(LOG_ERR, _("failed to bind server socket to %s: %s"),
++-		    daemon->addrbuff, strerror(errno));
+++	  my_syslog(LOG_ERR, mess, daemon->addrbuff, strerror(errno));
++ 	}
++ 	  
++       close(fd);
++@@ -2857,14 +2860,15 @@ static int random_sock(struct server *s)
++   return -1;
++ }
++ 
++-/* compare source addresses and interface, serv2 can be null. */
+++/* compare source/dest addresses and interface, serv2 can be null. */
++ static int server_isequal(const struct server *serv1,
++ 			 const struct server *serv2)
++ {
++   return (serv2 &&
++-    serv2->ifindex == serv1->ifindex &&
++-    sockaddr_isequal(&serv2->source_addr, &serv1->source_addr) &&
++-    strncmp(serv2->interface, serv1->interface, IF_NAMESIZE) == 0);
+++	  serv2->ifindex == serv1->ifindex &&
+++	  sockaddr_isequal(&serv2->source_addr, &serv1->source_addr) &&
+++	  sockaddr_isequal(&serv2->addr, &serv1->addr) &&
+++	  strncmp(serv2->interface, serv1->interface, IF_NAMESIZE) == 0);
++ }
++ 
++ /* fdlp points to chain of randomfds already in use by transaction.
++@@ -3310,8 +3314,7 @@ static struct frec *lookup_frec(time_t n
++ void resend_query(void)
++ {
++   if (daemon->srv_save)
++-    server_send(daemon->srv_save, daemon->fd_save,
++-		daemon->packet, daemon->packet_len);
+++    while(retry_send(send(daemon->fd_save, (char *)daemon->packet, daemon->packet_len, 0)));
++ }
++ 
++ /* A server record is going away, remove references to it */
++--- a/src/loop.c
+++++ b/src/loop.c
++@@ -41,8 +41,7 @@ void loop_send_probes(void)
++ 	 if ((fd = allocate_rfd(&rfds, serv)) == -1)
++ 	   continue;
++ 	 
++-	 while (retry_send(sendto(fd, daemon->packet, len, 0, 
++-				  &serv->addr.sa, sa_len(&serv->addr))));
+++	 while (retry_send(send(fd, daemon->packet, len, 0)));
++        }
++ 
++    free_rfds(&rfds);
+diff --git a/package/network/services/dnsmasq/patches/020-Fix-possible-DNSSEC-bypass-in-prove_non_existence_ns.patch b/package/network/services/dnsmasq/patches/020-Fix-possible-DNSSEC-bypass-in-prove_non_existence_ns.patch
+new file mode 100644
+index 0000000..f1bac09
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/020-Fix-possible-DNSSEC-bypass-in-prove_non_existence_ns.patch
+@@ -0,0 +1,37 @@
++From 5ef5406a0c622f419b700c06b179b7be0a6c9925 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Mon, 30 Nov 2026 20:44:13 +0000
++Subject: [PATCH] Fix possible DNSSEC bypass in prove_non_existence_nsec()
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Thanks to 전승훈 <snowjeon2@cau.ac.kr> for finding this bug, it's
++a repeat of the problems seen in CVE-2026-4891.
++
++Their explanation:
++In prove_non_existence_nsec() around line 1296 of dnssec.c,
++the second extract_name() call uses plen as its bound instead of
++psave+rdlen. So if a crafted NSEC record has a Next Domain Name
++that's longer than rdlen declares, extract_name() happily reads
++past the rdata boundary (still within the packet, so no crash), and then
++rdlen -= (p - psave) goes negative. The while (rdlen > 0) bitmap loop
++never runs, and the function returns 0 as if non-existence was proven,
++without ever checking the type bitmap.
++---
++ src/dnssec.c | 4 +++-
++ 1 file changed, 3 insertions(+), 1 deletion(-)
++
++--- a/src/dnssec.c
+++++ b/src/dnssec.c
++@@ -1285,7 +1285,9 @@ static int prove_non_existence_nsec(stru
++       GETSHORT(rdlen, p);
++       psave = p;
++ 
++-      if (!extract_name(header, plen, &p, workspace2, EXTR_NAME_EXTRACT, 0))
+++      /* If the name is longer that rdlen, then our bitmap code gets
+++	 very confused. Doing that deliberately can bypass type bitmap checks. */
+++      if (!extract_name(header, plen, &p, workspace2, EXTR_NAME_EXTRACT, 0) || (p - psave > rdlen))
++ 	return DNSSEC_FAIL_BADPACKET;
++ 
++       /* If NSEC comes from wildcard expansion, use original wildcard
+diff --git a/package/network/services/dnsmasq/patches/021-Fix-OOB-read-in-find-SOA-attacker-controlled-minTTL.patch b/package/network/services/dnsmasq/patches/021-Fix-OOB-read-in-find-SOA-attacker-controlled-minTTL.patch
+new file mode 100644
+index 0000000..c9d8ca4
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/021-Fix-OOB-read-in-find-SOA-attacker-controlled-minTTL.patch
+@@ -0,0 +1,52 @@
++From 035eaa22adff7ba28d2f2cbaf946eb86f2e5f880 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Mon, 30 Nov 2026 21:17:40 +0000
++Subject: [PATCH] Fix OOB read in find SOA - attacker-controlled minTTL
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Thanks to 전승훈 <snowjeon2@cau.ac.kr> for finding this bug, it's
++a repeat of the problems seen in CVE-2026-4891.
++
++Their explanation:
++
++find_soa() reads two DNS names from an SOA record's RDATA using
++extract_name() — the MNAME and RNAME fields. Both calls pass qlen
++(the whole-packet bound) rather than a bound derived from the current record's
++rdlen. If either name contains a compression pointer or is long enough,
++p can be advanced beyond the actual end of the SOA RDATA. The subsequent
++length check CHECK_LEN(header, p, qlen, 20) succeeds whenever the advanced
++pointer still happens to fall within the overall packet, even if it is now
++past the RDATA boundary. The code then executes:
++
++GETLONG(minttl, p); /* reads 4 bytes from the wrong location */ *ttlp = minttl;
++
++The result is that *ttlp is set to 4 bytes read from an arbitrary location inside
++the packet rather than the SOA's actual minimum TTL field. A crafted
++upstream reply with a DNS-compressed MNAME or RNAME in the SOA RDATA can
++therefore cause dnsmasq  to cache any attacker-chosen TTL for negative responses.
++
++Impact
++
++An attacker who controls or can spoof an upstream DNS response can force
++dnsmasq to use an arbitrarily large minimum TTL (up to 2³²−1 seconds ≈ 136 years)
++for NXDOMAIN caching, effectively poisoning the negative cache and causing
++legitimate domains to appear  non-existent to downstream clients indefinitely.
++With a TTL of 0 the same attack can disable negative caching entirely.
++---
++ src/rfc1035.c | 3 ++-
++ 1 file changed, 2 insertions(+), 1 deletion(-)
++
++--- a/src/rfc1035.c
+++++ b/src/rfc1035.c
++@@ -574,7 +574,8 @@ static int find_soa(struct dns_header *h
++ 	      
++ 	      for (j = 0; j < 2; j++) /* MNAME, RNAME */
++ 		{
++-		  if (!extract_name(header, qlen, &p, daemon->workspacename, EXTR_NAME_EXTRACT, 0))
+++		  if (!extract_name(header, qlen, &p, daemon->workspacename, EXTR_NAME_EXTRACT, 0) ||
+++		      (p - psave > rdlen))
++ 		    {
++ 		      if (cache)
++ 			blockdata_free(addr.rrblock.rrdata);
+diff --git a/package/network/services/dnsmasq/patches/022-Fix-possible-infinite-loop-to-dhcpv6-tag-handling.patch b/package/network/services/dnsmasq/patches/022-Fix-possible-infinite-loop-to-dhcpv6-tag-handling.patch
+new file mode 100644
+index 0000000..a65b3cb
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/022-Fix-possible-infinite-loop-to-dhcpv6-tag-handling.patch
+@@ -0,0 +1,58 @@
++From 7d58e5dee570494b34e03b7f739cd12bdd6fb3b1 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Fri, 4 Dec 2026 20:51:21 +0000
++Subject: [PATCH] Fix possible infinite loop to dhcpv6 tag-handling.
++
++It was possible for the same --dhcp-vendorclass or --dhcp-userclass option
++to match more than once and thus create a loop in the linked-list
++used to respresent the set of active tags, and put the code that read that
++into an infinite loop.
++
++Code to avoid this was in place, but the check got missed in a couple of
++places.
++
++Thanks to Dickson Wu <dickson.wu@certik.com> for spotting this.
++---
++ src/rfc3315.c | 10 ++++++----
++ 1 file changed, 6 insertions(+), 4 deletions(-)
++
++--- a/src/rfc3315.c
+++++ b/src/rfc3315.c
++@@ -90,7 +90,7 @@ unsigned short dhcp6_reply(struct dhcp_c
++   /* Mark these so we only match each at most once, to avoid tangled linked lists */
++   for (vendor = daemon->dhcp_vendors; vendor; vendor = vendor->next)
++     vendor->netid.next = &vendor->netid;
++-  
+++
++   reset_counter();
++   state.context = context;
++   state.interface = interface;
++@@ -224,7 +224,7 @@ static int dhcp6_maybe_relay(struct stat
++       if ((opt = opt6_find(opts, end, mopt, 1)) &&
++ 	  vendor->len == opt6_len(opt) &&
++ 	  memcmp(vendor->data, opt6_ptr(opt, 0), vendor->len) == 0 &&
++-	  vendor->netid.next != &vendor->netid)
+++	  vendor->netid.next == &vendor->netid)
++ 	{
++ 	  vendor->netid.next = state->tags;
++ 	  state->tags = &vendor->netid;
++@@ -399,7 +399,8 @@ static int dhcp6_no_relay(struct state *
++ 		continue;
++ 
++ 	      /* matching enterprise, no string match. */
++-	      if (vendor->enterprise != 0 && vendor->len == 0)
+++	      if (vendor->enterprise != 0 && vendor->len == 0 &&
+++		  vendor->netid.next == &vendor->netid)
++ 		{
++ 		  vendor->netid.next = state->tags;
++ 		  state->tags = &vendor->netid;
++@@ -418,7 +419,8 @@ static int dhcp6_no_relay(struct state *
++ 	  for (enc_opt = opt6_user_vendor_first(opt6_ptr(opt, offset), enc_end);
++ 	       enc_opt; enc_opt = opt6_user_vendor_next(enc_opt, enc_end))
++ 	    for (i = 0; i <= (opt6_user_vendor_len(enc_opt) - vendor->len); i++)
++-	      if (memcmp(vendor->data, opt6_user_vendor_ptr(enc_opt, i), vendor->len) == 0)
+++	      if (memcmp(vendor->data, opt6_user_vendor_ptr(enc_opt, i), vendor->len) == 0 &&
+++		  vendor->netid.next == &vendor->netid)
++ 		{
++ 		  vendor->netid.next = state->tags;
++ 		  state->tags = &vendor->netid;
+diff --git a/package/network/services/dnsmasq/patches/023-Fix-1-byte-OOB-read-in-edns0.patch b/package/network/services/dnsmasq/patches/023-Fix-1-byte-OOB-read-in-edns0.patch
+new file mode 100644
+index 0000000..5ae69ec
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/023-Fix-1-byte-OOB-read-in-edns0.patch
+@@ -0,0 +1,35 @@
++From c936b17bc7517863160722dd87b6ea046c3575b2 Mon Sep 17 00:00:00 2001
++From: Dickson Wu <dickson.wu@certik.com>
++Date: Fri, 4 Dec 2026 21:04:42 +0000
++Subject: [PATCH] Fix 1-byte OOB read in edns0.c
++
++In edns0.c:482, check_source reads one byte beyond the allocated
++packet when a malformed upstream ECS reply reaches the
++buffer end under --add-subnet.
++
++Credit to Dickson Wu for the find and the patch.
++---
++ src/edns0.c | 9 ++++++---
++ 1 file changed, 6 insertions(+), 3 deletions(-)
++
++--- a/src/edns0.c
+++++ b/src/edns0.c
++@@ -478,12 +478,15 @@ int check_source(struct dns_header *head
++ 	 {
++ 	   if (peer)
++ 	     {
++-	       /* make sure this doesn't mismatch. */
+++	       /* make sure this doesn't mismatch. Check the length first: an option
+++		  shorter than 4 bytes has no scope_netmask byte to read. */
+++	       if (len != calc_len)
+++		 return 0;
++ 	       opt.scope_netmask = p[3];
++-	       if (len != calc_len || memcmp(p, &opt, len) != 0)
+++	       if (memcmp(p, &opt, len) != 0)
++ 		 return 0;
++ 	     }
++-	   else if (((struct subnet_opt *)p)->source_netmask != 0)
+++	   else if (len >= 3 && ((struct subnet_opt *)p)->source_netmask != 0)
++ 	     return 0;
++ 	 }
++        p += len;
+diff --git a/package/network/services/dnsmasq/patches/024-Fix-UDP-upstream-socket-bind-before-connect.patch b/package/network/services/dnsmasq/patches/024-Fix-UDP-upstream-socket-bind-before-connect.patch
+new file mode 100644
+index 0000000..2667755
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/024-Fix-UDP-upstream-socket-bind-before-connect.patch
+@@ -0,0 +1,37 @@
++From 6aee2a45f870c1ba3df829decde359ff01f01922 Mon Sep 17 00:00:00 2001
++From: pedro <pedro311@gmail.com>
++Date: Wed, 2 Dec 2026 22:32:55 +0000
++Subject: [PATCH] Fix UDP upstream socket bind before connect
++
++Connecting an unbound UDP socket implicitly assigns a local address and
++port. A subsequent bind() fails with EINVAL when min-port, max-port or
++an explicit source address requires local_bind() to bind the socket.
++
++Bind the local socket and set the outgoing interface before connecting
++to the upstream server. Preserve the existing error reporting.
++
++Fixes: cc32bce779f2 ("connect() UDP sockets to upstream DNS servers to mitigate SAD DNS attack.")
++---
++ src/forward.c | 11 +++++++----
++ 1 file changed, 7 insertions(+), 4 deletions(-)
++
++--- a/src/forward.c
+++++ b/src/forward.c
++@@ -2829,10 +2829,13 @@ static int random_sock(struct server *s)
++ 	    }
++ 	}
++ 
++-      if (connect(fd, &s->addr.sa, sa_len(&s->addr)) == -1)
++-	connecterr = 1;
++-      else if (local_bind(fd, &s->source_addr, s->interface, s->ifindex, 0))
++-	return fd;
+++      if (local_bind(fd, &s->source_addr, s->interface, s->ifindex, 0))
+++	{
+++	  if (connect(fd, &s->addr.sa, sa_len(&s->addr)) == -1)
+++	    connecterr = 1;
+++	  else
+++	    return fd;
+++	}
++ 
++       /* don't log errors due to running out of available ports, we handle those. */
++       if (connecterr || !sockaddr_isnull(&s->source_addr) || errno != EADDRINUSE)
+diff --git a/package/network/services/dnsmasq/patches/025-Use-sendto-for-the-shared-server-sockets-again.patch b/package/network/services/dnsmasq/patches/025-Use-sendto-for-the-shared-server-sockets-again.patch
+new file mode 100644
+index 0000000..eca710d
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/025-Use-sendto-for-the-shared-server-sockets-again.patch
+@@ -0,0 +1,103 @@
++From d1bf2bfaaafda259948c7a74821f8a0d0043b67e Mon Sep 17 00:00:00 2001
++From: DL6ER <dl6er@dl6er.de>
++Date: Sun, 6 Dec 2026 07:29:36 +0100
++Subject: [PATCH] Use sendto() for the shared server sockets again.
++
++cc32bce replaced sendto() with send() for queries to upstream
++servers, as random_sock() now connect()s its sockets. The shared
++sockets for --query-port or a source port in --server (serv->sfd)
++are not connected, so send() fails with EDESTADDRREQ, and every query
++to such a server is answered with
++
++  status: REFUSED
++  EDE: 23 (Network Error)
++
++and logged as "config error is REFUSED (EDE: network error)".
++
++Keep sendto() for these sockets. Random sockets are still connected
++to their server.
++
++Tested with a local upstream: with --query-port and
++--server=...@<address>#<port>, master answers REFUSED and this change
++answers. --min-port/--max-port and --server=...@<address>, which
++6aee2a4 fixed, answer either way.
++
++Signed-off-by: DL6ER <dl6er@dl6er.de>
++---
++ src/dnsmasq.h |  2 ++
++ src/forward.c | 20 ++++++++++++++++----
++ src/loop.c    |  2 +-
++ 3 files changed, 19 insertions(+), 5 deletions(-)
++
++--- a/src/dnsmasq.h
+++++ b/src/dnsmasq.h
++@@ -1592,6 +1592,8 @@ int send_from(int fd, int nowild, char *
++ 	       union mysockaddr *to, union all_addr *source,
++ 	       unsigned int iface);
++ void resend_query(void);
+++ssize_t server_send(struct server *server, int fd,
+++		    const void *header, size_t plen);
++ int allocate_rfd(struct randfd_list **fdlp, struct server *serv);
++ void free_rfds(struct randfd_list **fdlp);
++ int fast_retry(time_t now);
++--- a/src/forward.c
+++++ b/src/forward.c
++@@ -134,6 +134,18 @@ static void log_query_mysockaddr(unsigne
++     }
++ }
++ 
+++/* Random sockets are connect()ed by random_sock(), the
+++   shared sockets for a fixed source address or port are not. */
+++ssize_t server_send(struct server *server, int fd,
+++		    const void *header, size_t plen)
+++{
+++  if (server->sfd)
+++    return sendto(fd, header, plen, 0,
+++		  &server->addr.sa, sa_len(&server->addr));
+++
+++  return send(fd, header, plen, 0);
+++}
+++
++ static int domain_no_rebind(char *domain)
++ {
++   struct rebind_domain *rbd;
++@@ -525,8 +537,7 @@ static void forward_query(int udpfd, uni
++ 	  if (option_bool(OPT_CONNTRACK))
++ 	    set_outgoing_mark(forward, fd);
++ #endif
++-	  /* fd is connect()ed by random_sock) */
++-	  if (retry_send(send(fd, (char *)header, plen, 0)))
+++	  if (retry_send(server_send(srv, fd, header, plen)))
++ 	    continue;
++ 	  
++ 	  if (errno == 0)
++@@ -1083,7 +1094,7 @@ static void dnssec_validate(struct frec
++ 		    set_outgoing_mark(orig, fd);
++ #endif
++ 
++-		  while(retry_send(send(fd, (char *)header, nn, 0)));
+++		  while(retry_send(server_send(server, fd, header, nn)));
++ 		  server->queries++;
++ #ifdef HAVE_DUMPFILE
++ 		  dump_packet_udp(DUMP_SEC_QUERY, (void *)header, (size_t)nn, NULL, &server->addr, fd);
++@@ -3317,7 +3328,8 @@ static struct frec *lookup_frec(time_t n
++ void resend_query(void)
++ {
++   if (daemon->srv_save)
++-    while(retry_send(send(daemon->fd_save, (char *)daemon->packet, daemon->packet_len, 0)));
+++    while(retry_send(server_send(daemon->srv_save, daemon->fd_save,
+++				 daemon->packet, daemon->packet_len)));
++ }
++ 
++ /* A server record is going away, remove references to it */
++--- a/src/loop.c
+++++ b/src/loop.c
++@@ -41,7 +41,7 @@ void loop_send_probes(void)
++ 	 if ((fd = allocate_rfd(&rfds, serv)) == -1)
++ 	   continue;
++ 	 
++-	 while (retry_send(send(fd, daemon->packet, len, 0)));
+++	 while (retry_send(server_send(serv, fd, daemon->packet, len)));
++        }
++ 
++    free_rfds(&rfds);
+diff --git a/package/network/services/dnsmasq/patches/026-Check-the-SOA-numeric-fields-against-RDLENGTH.patch b/package/network/services/dnsmasq/patches/026-Check-the-SOA-numeric-fields-against-RDLENGTH.patch
+new file mode 100644
+index 0000000..b83adc7
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/026-Check-the-SOA-numeric-fields-against-RDLENGTH.patch
+@@ -0,0 +1,37 @@
++From 1f203d273382f9fd00fa9911d5b56dba066bafd0 Mon Sep 17 00:00:00 2001
++From: DL6ER <dl6er@dl6er.de>
++Date: Sat, 5 Dec 2026 21:29:57 +0100
++Subject: [PATCH] Check the SOA's numeric fields against RDLENGTH in
++ find_soa().
++
++035eaa2 ("Fix OOB read in find SOA - attacker-controlled minTTL")
++keeps MNAME and RNAME within RDLENGTH, but the 20 bytes of SERIAL,
++REFRESH, RETRY, EXPIRE and MINIMUM after them are still checked
++against the end of the packet only. An SOA whose RDLENGTH covers just
++the two names thus takes its numbers, MINIMUM included, from the next
++record in the packet. For an NXDOMAIN with such an SOA followed by an
++A record, the answer from the cache carries
++
++    test. 3600 IN SOA ns.test. h.test. 23135348 1702065152 65537 60 311296
++
++made from the bytes of that A record.
++
++Require the numbers to fit within RDLENGTH, too.
++
++Signed-off-by: DL6ER <dl6er@dl6er.de>
++---
++ src/rfc1035.c | 3 ++-
++ 1 file changed, 2 insertions(+), 1 deletion(-)
++
++--- a/src/rfc1035.c
+++++ b/src/rfc1035.c
++@@ -592,7 +592,8 @@ static int find_soa(struct dns_header *h
++ 		    }
++ 		}
++ 
++-	      if (!CHECK_LEN(header, p, qlen, 20))
+++	      if (!CHECK_LEN(header, p, qlen, 20) ||
+++		  (p - psave + 20 > rdlen))
++ 		{
++ 		  if (cache)
++ 		    blockdata_free(addr.rrblock.rrdata);
+diff --git a/package/network/services/dnsmasq/patches/027-Drop-DHCPv6-relay-messages-multiple-encaps.patch b/package/network/services/dnsmasq/patches/027-Drop-DHCPv6-relay-messages-multiple-encaps.patch
+new file mode 100644
+index 0000000..8a889a3
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/027-Drop-DHCPv6-relay-messages-multiple-encaps.patch
+@@ -0,0 +1,54 @@
++From 8c43e4da4c92fab144c04d9805d76cd95bc18fab Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Sun, 6 Dec 2026 22:27:18 +0000
++Subject: [PATCH] Drop DHCPv6 relay messages which contain multiple
++ encapsulations.
++
++The format of a DHCPv6 relay message can represent multiple
++encapsulated messages, but more than one is both illegal and
++can be used to make mischief. Drop packets with more then one.
++
++Thanks to Oliver Zimmermann for spotting this.
++---
++ src/rfc3315.c | 17 ++++++++++++-----
++ 1 file changed, 12 insertions(+), 5 deletions(-)
++
++--- a/src/rfc3315.c
+++++ b/src/rfc3315.c
++@@ -113,7 +113,7 @@ static int dhcp6_maybe_relay(struct stat
++ {
++   uint8_t *end = inbuff + sz;
++   uint8_t *opts = inbuff + 34;
++-  int msg_type;
+++  int msg_type, i;
++   unsigned char *outmsgtypep;
++   uint8_t *opt;
++   struct dhcp_vendor *vendor;
++@@ -235,16 +235,23 @@ static int dhcp6_maybe_relay(struct stat
++   /* RFC-6939 */
++   if ((opt = opt6_find(opts, end, OPTION6_CLIENT_MAC, 3)))
++     {
++-      if (opt6_len(opt) - 2 > DHCP_CHADDR_MAX) {
++-        return 0;
++-      }
+++      if (opt6_len(opt) - 2 > DHCP_CHADDR_MAX)
+++	return 0;
+++      
++       state->mac_type = opt6_uint(opt, 0, 2);
++       state->mac_len = opt6_len(opt) - 2;
++       memcpy(&state->mac[0], opt6_ptr(opt, 2), state->mac_len);
++     }
+++
+++  /* A relay message can only encapsulate one message. Calling
+++     dhcp6_maybe_relay more than once is unsafe, so we drop
+++     a packet which violates this rule. */
+++  for (i = 0, opt = opt6_first(opts, end); opt; opt = opt6_next(opt, end))
+++    if (opt6_type(opt) == OPTION6_RELAY_MSG && ++i > 1)
+++      return 0;
++   
++   for (opt = opt6_first(opts, end); opt; opt = opt6_next(opt, end))
++-    {
+++    {      
++       /* Don't copy MAC address into reply. */
++       if (opt6_type(opt) != OPTION6_CLIENT_MAC)
++ 	{
+diff --git a/package/network/services/dnsmasq/patches/028-Fix-DHCP-name-match-DHCP.patch b/package/network/services/dnsmasq/patches/028-Fix-DHCP-name-match-DHCP.patch
+new file mode 100644
+index 0000000..ffdf331
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/028-Fix-DHCP-name-match-DHCP.patch
+@@ -0,0 +1,77 @@
++From 4f4c6e234006363cb2b721ea5afd1916a6c9fabb Mon Sep 17 00:00:00 2001
++From: =?UTF-8?q?=C3=96zg=C3=BCn=20K=C3=BCltekin?= <ozgun@wakefield.co>
++Date: Wed, 9 Dec 2026 21:42:16 +0000
++Subject: [PATCH] Fix dhcp-name-match lets a DHCP client named "wpad.x"
++ register wpad.
++
++This defeats the VU#598349 block.
++
++Any device that can get a DHCP lease from a dnsmasq server configured
++with dhcp-name-match=set:<tag>,wpad and dhcp-ignore-names=tag:<tag>
++can still register the DNS name wpad. It sends the hostname "wpad.x"
++(or "wpad.lan", "WPAD.x", any name that is "wpad" followed by a dot
++and a non-empty domain). dnsmasq leases it as "wpad", and
++wpad.<domain> resolves to the attacker for every client on the
++network. These two lines are the VU#598349 fix that
++dnsmasq.conf.example documents, and OpenWrt has shipped them on by
++default since 2018 (dhcpbogushostname.conf).
++
++Windows hosts look up wpad.<DHCP domain> at boot with the default
++"Automatically detect settings". We ran a default Windows 11 26H2
++machine behind a default OpenWrt 25.12.6 router: 21 seconds after it
++was started, the WinHTTP auto-proxy service fetched
++http://wpad.lan/wpad.dat from the attacker, and system components then
++sent their traffic to the attacker's proxy and answered its NTLM
++challenge. The attacker collected 37 NetNTLMv2 responses for the
++logged-on user in the first 2 minutes and 58 in total, all of which
++verify against the user's password. The user did nothing. These
++responses can be cracked offline or relayed, and the machine's
++proxy-aware web traffic, including every plain HTTP request, passes
++through the attacker. With the attacker asking for plain "wpad"
++instead (blocked as intended), the same Windows image got NXDOMAIN and
++never contacted the attacker.
++
++Requirements: the attacker can take a DHCP lease on the network (LAN
++port or Wi-Fi). dnsmasq serves DHCP and DNS for the domain it hands
++out, with the wpad dhcp-name-match block configured. Victims are
++Windows hosts with WPAD auto-detect on (the default) that can reach
++the attacker's address. One lease is enough, and the name stays
++registered for the lease time (12 h on OpenWrt) with no further
++packets from the attacker.
++---
++ src/rfc2131.c | 7 +++++--
++ src/rfc3315.c | 5 +++--
++ 2 files changed, 8 insertions(+), 4 deletions(-)
++
++--- a/src/rfc2131.c
+++++ b/src/rfc2131.c
++@@ -784,9 +784,12 @@ size_t dhcp_reply(struct dhcp_context *c
++ 	      save = client_hostname[ml];
++ 	      client_hostname[ml] = 0;
++ 	    }
++-	  
+++
+++	  /* The name is registered in the DNS after strip_hostname(), which drops
+++	     everything from the first '.'. A name which matches up to a label
+++	     boundary ("wpad.", "wpad.lan", "wpad.x") must therefore match too. */
++ 	  if (hostname_isequal(client_hostname, m->name) &&
++-	      (save == 0 || m->wildcard))
+++	      (save == 0 || save == '.' || m->wildcard))
++ 	    {
++ 	      m->netid->next = netid;
++ 	      netid = m->netid;
++--- a/src/rfc3315.c
+++++ b/src/rfc3315.c
++@@ -551,9 +551,10 @@ static int dhcp6_no_relay(struct state *
++ 		       save = state->client_hostname[ml];
++ 		       state->client_hostname[ml] = 0;
++ 		     }
++-		   
+++
+++		   /* Match up to a label boundary too: see rfc2131.c */
++ 		   if (hostname_isequal(state->client_hostname, m->name) &&
++-		       (save == 0 || m->wildcard))
+++		       (save == 0 || save == '.' || m->wildcard))
++ 		     {
++ 		       m->netid->next = state->tags;
++ 		       state->tags = m->netid;
+diff --git a/package/network/services/dnsmasq/patches/029-Fix-OOB-1-byte-heap-OOB-read-on-DHCPv6-hostname-code.patch b/package/network/services/dnsmasq/patches/029-Fix-OOB-1-byte-heap-OOB-read-on-DHCPv6-hostname-code.patch
+new file mode 100644
+index 0000000..dd2112d
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/029-Fix-OOB-1-byte-heap-OOB-read-on-DHCPv6-hostname-code.patch
+@@ -0,0 +1,24 @@
++From f4c93b61999d4347421a017d0794e60b8377cd41 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Wed, 9 Dec 2026 22:16:41 +0000
++Subject: [PATCH] Fix OOB 1 byte heap OOB read on DHCPv6 hostname code.
++
++A malicious DHCPv6 FQDN option can cause a read one byte
++beyond the packet buffer.
++
++Thanks to Copperfault LLC for spotting this.
++---
++ src/rfc3315.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++--- a/src/rfc3315.c
+++++ b/src/rfc3315.c
++@@ -517,7 +517,7 @@ static int dhcp6_no_relay(struct state *
++ 	   char *pq = daemon->dhcp_buff;
++ 	   
++ 	   pp = op;
++-	   while (*op != 0 && ((op + (*op)) - pp) < len)
+++	   while ((op - pp) < len && *op != 0 && ((op + (*op)) - pp) < len)
++ 	     {
++ 	       memcpy(pq, op+1, *op);
++ 	       pq += *op;
+diff --git a/package/network/services/dnsmasq/patches/030-Fix-heap-OOB-write-in-relay_upstream4.patch b/package/network/services/dnsmasq/patches/030-Fix-heap-OOB-write-in-relay_upstream4.patch
+new file mode 100644
+index 0000000..93d2b2b
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/030-Fix-heap-OOB-write-in-relay_upstream4.patch
+@@ -0,0 +1,31 @@
++From e243c6a6a33a5b1697a767967a807340b3c0b655 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Wed, 9 Dec 2026 22:39:07 +0000
++Subject: [PATCH] Fix heap OOB write in relay_upstream4()
++
++With two --dhcp-split-relay=<iface-ip>,<server>,<uplink>
++entries sharing the local address, if the code fails to
++add the relay agent option whilst processing the first relay
++because the bugger is too small, it goes onto to write
++the relay agent option anyway whilst processing the second
++relay, thus overwriting the oacket buffer.
++
++Thanks to Copperfault LLC for finding this.
++---
++ src/rfc2131.c | 5 ++++-
++ 1 file changed, 4 insertions(+), 1 deletion(-)
++
++--- a/src/rfc2131.c
+++++ b/src/rfc2131.c
++@@ -3152,7 +3152,10 @@ void relay_upstream4(struct in_addr ifac
++ 		  
++ 		  if (!(endopt = option_find1((&mess->options[0] + sizeof(u32)), ((unsigned char *)mess) + sz, OPTION_END, 0)) ||
++ 		      (endopt + 24 > (unsigned char *)(mess + 1)))
++-		    continue;
+++		    {
+++		      endopt = NULL;
+++		      continue;
+++		    }
++ 		  
++ 		  endopt[1] = 21; /* length */
++ 		  endopt[2] = SUBOPT_SUBNET_SELECT;
+diff --git a/package/network/services/dnsmasq/patches/031-Fix-DNSSEC-validation-bypass-in-prove_non_existence.patch b/package/network/services/dnsmasq/patches/031-Fix-DNSSEC-validation-bypass-in-prove_non_existence.patch
+new file mode 100644
+index 0000000..880b0ab
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/031-Fix-DNSSEC-validation-bypass-in-prove_non_existence.patch
+@@ -0,0 +1,417 @@
++From 644c709be0342282c8181b4a18f6c4bff69a1ac5 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Wed, 2 Dec 2026 15:59:34 +0000
++Subject: [PATCH] FIX DNSSEC validation bypass in prove_non_existence()
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Fix DNSSEC validation bypass caused by failure to check the signer
++of RRSIG records for NSEC and NSEC3 records. This allows an attacker
++to downgrade any zone to insecure and thus bypass DNSSEC checks for
++any zone.
++
++Thanks to Dickson Wu, Özgün Kültekin, Oliver Zimmermann and Lin Ao for
++reporting this and for much assistance in authoring and testing
++the fix.
++---
++ src/dnssec.c | 240 +++++++++++++++++++++++++++++++++++----------------
++ 1 file changed, 168 insertions(+), 72 deletions(-)
++
++--- a/src/dnssec.c
+++++ b/src/dnssec.c
++@@ -1262,6 +1262,45 @@ static int check_type_bitmap(unsigned ch
++   return 0;
++ }
++   
+++static int nsec_bitmap_has(unsigned char *p, int rdlen, int type)
+++{
+++  while (rdlen >= 2 && rdlen >= p[1] + 2)
+++    {
+++      if (check_type_bitmap(p, type))
+++	return 1;
+++      rdlen -= p[1] + 2;
+++      p += p[1] + 2;
+++    }
+++
+++  return 0;
+++}
+++
+++static int nsec_is_cut(unsigned char *p, int rdlen)
+++{
+++  return nsec_bitmap_has(p, rdlen, T_DNAME) ||
+++    (nsec_bitmap_has(p, rdlen, T_NS) && !nsec_bitmap_has(p, rdlen, T_SOA));
+++}
+++
+++static int nsec_is_ancestor_cut(unsigned char *p, int rdlen, char *owner, char *name)
+++{
+++  return hostname_issubdomain(owner, name) == 1 && nsec_is_cut(p, rdlen);
+++}
+++
+++static int nsec3_is_cut(unsigned char *p)
+++{
+++  unsigned char *psave;
+++  int rdlen;
+++
+++  p += 8;
+++  GETSHORT(rdlen, p);
+++  psave = p;
+++  p += 4;
+++  p += *p + 1;
+++  p += *p + 1;
+++
+++  return nsec_is_cut(p, rdlen - (p - psave));
+++}
+++
++ /* returns 0 on success, or DNSSEC_FAIL_* value on failure. */
++ static int prove_non_existence_nsec(struct dns_header *header, size_t plen, unsigned char **nsecs, unsigned char **labels, int nsec_count,
++ 				    char *workspace1_in, char *workspace2, char *name, int type, int *nons)
++@@ -1330,6 +1369,9 @@ static int prove_non_existence_nsec(stru
++ 	      /* If we can prove that there's no NS record, return that information. */
++ 	      if (nons && check_type_bitmap(p, T_NS))
++ 		*nons = 0;
+++
+++	      if (type != T_DS && check_type_bitmap(p, T_NS) && !check_type_bitmap(p, T_SOA))
+++		return DNSSEC_FAIL_NONSEC;
++ 	      
++ 	      /* NSEC with the same name as the RR we're testing, check
++ 		 that the type in question doesn't appear in the type map */
++@@ -1361,13 +1403,15 @@ static int prove_non_existence_nsec(stru
++ 	{
++ 	  /* Normal case, name falls between NSEC name and next domain name,
++ 	     wrap around case, name falls between NSEC name (rc == -1) and end */
++-	  if (hostname_cmp(workspace2, name) >= 0 || hostname_cmp(workspace1, workspace2) >= 0)
+++	  if ((hostname_cmp(workspace2, name) >= 0 || hostname_cmp(workspace1, workspace2) >= 0) &&
+++	      !nsec_is_ancestor_cut(p, rdlen, workspace1, name))
++ 	    return 0;
++ 	}
++       else 
++ 	{
++ 	  /* wrap around case, name falls between start and next domain name */
++-	  if (hostname_cmp(workspace1, workspace2) >= 0 && hostname_cmp(workspace2, name) >=0 )
+++	  if (hostname_cmp(workspace1, workspace2) >= 0 && hostname_cmp(workspace2, name) >=0 &&
+++	      !nsec_is_ancestor_cut(p, rdlen, workspace1, name))
++ 	    return 0;
++ 	}
++     }
++@@ -1440,7 +1484,7 @@ static int base32_decode(char *in, unsig
++   return p - out;
++ }
++ 
++-/* return 1 if we can prove record _doesn't_ exist */
+++/* return non-zero if we can prove record _doesn't_ exist, 1 for matching NSEC, 2 for falls in a gap. */
++ static int check_nsec3_coverage(struct dns_header *header, size_t plen, int digest_len, unsigned char *digest, int type,
++ 				char *workspace1, char *workspace2, unsigned char **nsecs, int nsec_count, int *nons, int name_labels)
++ {
++@@ -1489,6 +1533,9 @@ static int check_nsec3_coverage(struct d
++ 		    if (nons && check_type_bitmap(p, T_NS))
++ 		      *nons = 0;
++ 
+++		    if (type != T_DS && check_type_bitmap(p, T_NS) && !check_type_bitmap(p, T_SOA))
+++		      return 0;
+++
++ 		    /* Does the NSEC3 say our type exists? */
++ 		    if (check_type_bitmap(p, type))
++ 		      return 0;
++@@ -1519,7 +1566,7 @@ static int check_nsec3_coverage(struct d
++ 		    if ((flags & 0x01) && nons) /* opt out */
++ 		      *nons = 0;
++ 
++-		    return 1;
+++		    return 2;
++ 		  }
++ 	      }
++ 	    else 
++@@ -1530,7 +1577,7 @@ static int check_nsec3_coverage(struct d
++ 		    if ((flags & 0x01) && nons) /* opt out */
++ 		      *nons = 0;
++ 
++-		    return 1;
+++		    return 2;
++ 		  }
++ 	      }
++ 	  }
++@@ -1541,15 +1588,19 @@ static int check_nsec3_coverage(struct d
++ 
++ /* returns 0 on success, or DNSSEC_FAIL_* value on failure. */
++ static int prove_non_existence_nsec3(struct dns_header *header, size_t plen, unsigned char **nsecs, int nsec_count, char *workspace1,
++-				     char *workspace2, char *name, int type, int wild_offset, int *nons, int *validate_counter)
+++				     char *workspace2, char *name, int type, int wild_offset, int *nonsp, int *validate_counter)
++ {
++   unsigned char *salt, *p, *digest;
++   int digest_len, i, iterations, salt_len, base32_len, algo = 0;
++   struct nettle_hash const *hash = NULL;
++   char *closest_encloser, *next_closest, *wildcard;
+++  int local_nons, *nons;
+++
+++  /* If our caller doesn't provide a return, we still need this variable. */
+++  if (!(nons = nonsp))
+++    nons = &local_nons;
++   
++-  if (nons)
++-    *nons = 1;
+++  *nons = 1;
++   
++   /* Look though the NSEC3 records to find the first one with 
++      an algorithm we support.
++@@ -1626,9 +1677,11 @@ static int prove_non_existence_nsec3(str
++   if ((digest_len = hash_name(name, &digest, hash, salt, salt_len, iterations)) == 0)
++     return DNSSEC_FAIL_NONSEC;
++   
++-  if (check_nsec3_coverage(header, plen, digest_len, digest, type, workspace1, workspace2, nsecs, nsec_count, nons, count_labels(name)))
+++  if (check_nsec3_coverage(header, plen, digest_len, digest, type, workspace1, workspace2, nsecs, nsec_count, nons, count_labels(name)) == 1)
++     return 0;
++ 
+++  *nons = 1;
+++
++   /* Can't find an NSEC3 which covers the name directly, we need the "closest encloser NSEC3" 
++      or an answer inferred from a wildcard record. */
++   closest_encloser = name;
++@@ -1663,11 +1716,19 @@ static int prove_non_existence_nsec3(str
++ 	  }
++       
++       if (i != nsec_count)
++-	break;
+++	{
+++	  if (nsec3_is_cut(p))
+++	    return DNSSEC_FAIL_NONSEC;
+++	  break;
+++	}
++       
++       next_closest = closest_encloser;
+++
+++      /* Only exit after trying the root, point to /000 at end of name, so that wildcard check above works. */
+++      if (!(closest_encloser = strchr(closest_encloser, '.')) && *next_closest != 0)
+++	for (closest_encloser = next_closest; *closest_encloser; closest_encloser++);
++     }
++-  while ((closest_encloser = strchr(closest_encloser, '.')));
+++  while (closest_encloser);
++   
++   if (!closest_encloser || !next_closest)
++     return DNSSEC_FAIL_NONSEC;
++@@ -1679,11 +1740,11 @@ static int prove_non_existence_nsec3(str
++   if ((digest_len = hash_name(next_closest, &digest, hash, salt, salt_len, iterations)) == 0)
++     return DNSSEC_FAIL_NONSEC;
++ 
++-  if (!check_nsec3_coverage(header, plen, digest_len, digest, type, workspace1, workspace2, nsecs, nsec_count, NULL, 1))
+++  if (check_nsec3_coverage(header, plen, digest_len, digest, type, workspace1, workspace2, nsecs, nsec_count, nons, 1) != 2)
++     return DNSSEC_FAIL_NONSEC;
++   
++   /* Finally, check that there's no seat of wildcard synthesis */
++-  if (wild_offset == 0)
+++  if (wild_offset == 0 && *nons)
++     {
++       if (!(wildcard = strchr(next_closest, '.')) || wildcard == next_closest)
++ 	return DNSSEC_FAIL_NONSEC;
++@@ -1707,6 +1768,10 @@ static int prove_non_existence_nsec3(str
++ }
++ 
++ /* returns 0 on success, or DNSSEC_FAIL_* value on failure. */
+++/* Inputs are header,plen,name,qtype,qclass,wild_offset.
+++   keyname is workspace
+++   outputs via nons, nsec_ttl, validate_counter
+++*/
++ static int prove_non_existence(struct dns_header *header, size_t plen, char *keyname, char *name, int qtype, int qclass,
++ 			      int wild_offset, int *nons, int *nsec_ttl, int *validate_counter)
++ {
++@@ -1714,17 +1779,17 @@ static int prove_non_existence(struct dn
++   static int nsecset_sz = 0, rrsig_labels_sz = 0;
++   
++   int type_found = 0;
++-  unsigned char *auth_start, *p = skip_questions(header, plen);
++-  int type, class, rdlen, i, nsecs_found;
+++  unsigned char *ans_start, *p = skip_questions(header, plen);
+++  int type, class, rdlen, i, nsecs_found, signer_labels;
++   unsigned long ttl;
++   
+++  ans_start = p;
+++
++   /* Move to NS section */
++   if (!p || !(p = skip_section(p, ntohs(header->ancount), header, plen)))
++     return DNSSEC_FAIL_BADPACKET;
++ 
++-  auth_start = p;
++-  
++-  for (nsecs_found = 0, i = 0; i < ntohs(header->nscount); i++)
+++  for (signer_labels = 0, nsecs_found = 0, i = 0; i < ntohs(header->nscount); i++)
++     {
++       unsigned char *pstart = p;
++       
++@@ -1741,6 +1806,9 @@ static int prove_non_existence(struct dn
++       
++       if (class == qclass && (type == T_NSEC || type == T_NSEC3))
++ 	{
+++	  unsigned char *p1;
+++	  int res, j, rdlen1, type1, class1;
+++
++ 	  if (nsec_ttl)
++ 	    {
++ 	      /* Limit TTL with sig TTL */
++@@ -1758,74 +1826,104 @@ static int prove_non_existence(struct dn
++ 	  if (!expand_workspace(&nsecset, &nsecset_sz, nsecs_found))
++ 	    return DNSSEC_FAIL_BADPACKET; 
++ 	  
++-	  if (type == T_NSEC)
+++	  /* Find the corresponding SIGs, to extract the labels value,
+++	     which we need in case of NSECs are the result of wildcard expansion,
+++	     and also check the signer name.
+++	     If there are no SIGs, that's an error
+++	  */
+++	  if (!expand_workspace(&rrsig_labels, &rrsig_labels_sz, nsecs_found))
+++	    return DNSSEC_FAIL_BADPACKET;
+++	  
+++	  rrsig_labels[nsecs_found] = NULL;
+++	      
+++	  /* Important to check ans and auth sections, to avoid an attacker
+++	     sneaking a sig into the wrong section. */
+++	  for (p1 = ans_start, j = ntohs(header->ancount) + ntohs(header->nscount); j != 0; j--)
++ 	    {
++-	      /* If we're looking for NSECs, find the corresponding SIGs, to 
++-		 extract the labels value, which we need in case the NSECs
++-		 are the result of wildcard expansion.
++-		 Note that the NSEC may not have been validated yet
++-		 so if there are multiple SIGs, make sure the label value
++-		 is the same in all, to avoid be duped by a rogue one.
++-		 If there are no SIGs, that's an error */
++-	      unsigned char *p1 = auth_start;
++-	      int res, j, rdlen1, type1, class1;
+++	      unsigned char *psav;
++ 	      
++-	      if (!expand_workspace(&rrsig_labels, &rrsig_labels_sz, nsecs_found))
+++	      /* Need RRSIG with same name as NSEC/NSEC3 */
+++	      if (!(res = extract_name(header, plen, &p1, daemon->workspacename, EXTR_NAME_COMPARE, 10)))
++ 		return DNSSEC_FAIL_BADPACKET;
++ 	      
++-	      rrsig_labels[nsecs_found] = NULL;
+++	      GETSHORT(type1, p1); 
+++	      GETSHORT(class1, p1);
+++	      p1 += 4; /* TTL */
+++	      GETSHORT(rdlen1, p1);
++ 	      
++-	      for (j = ntohs(header->nscount); j != 0; j--)
+++	      psav = p1;
+++		   
+++	      if (!CHECK_LEN(header, p1, plen, rdlen1))
+++		return DNSSEC_FAIL_BADPACKET;
+++	      
+++	      if (res == 1 && class1 == qclass && type1 == T_RRSIG)
++ 		{
++-		  unsigned char *psav;
++-
++-		  if (!(res = extract_name(header, plen, &p1, daemon->workspacename, EXTR_NAME_COMPARE, 10)))
++-		    return DNSSEC_FAIL_BADPACKET;
+++		  int type_covered;
+++		  unsigned char *label_ptr = p1+3; /* pointer to number of labels field */
++ 		  
++-		   GETSHORT(type1, p1); 
++-		   GETSHORT(class1, p1);
++-		   p1 += 4; /* TTL */
++-		   GETSHORT(rdlen1, p1);
++-
++-		   psav = p1;
++-		   
++-		   if (!CHECK_LEN(header, p1, plen, rdlen1))
++-		     return DNSSEC_FAIL_BADPACKET;
++-		   
++-		   if (res == 1 && class1 == qclass && type1 == T_RRSIG)
++-		     {
++-		       int type_covered;
++-		   		       
++-		       if (rdlen1 < 18)
++-			 return DNSSEC_FAIL_BADPACKET; /* bad packet */
++-
++-		       GETSHORT(type_covered, p1);
++-
++-		       if (type_covered == T_NSEC)
++-			 {
++-			   p1++; /* algo */
++-			   
++-			   /* labels field must be the same in every SIG we find. */
++-			   if (!rrsig_labels[nsecs_found])
++-			     rrsig_labels[nsecs_found] = p1;
++-			   else if (*rrsig_labels[nsecs_found] != *p1) /* algo */
++-			     return DNSSEC_FAIL_NONSEC;
++-			 }
++-		     }
++-		   
++-		   p1 = psav + rdlen1;
+++		  if (rdlen1 < 18)
+++		    return DNSSEC_FAIL_BADPACKET; /* bad packet */
+++		  
+++		  GETSHORT(type_covered, p1);
+++		  
+++		  if (type_covered == type_found)
+++		    {
+++		      /* Note that NSEC/NSEC3 may not have been validated yet
+++			 so if there are multiple SIGs, make sure the label value
+++			 and the signer name are the same in all, to avoid be duped by a rogue one. */
+++		      
+++		      p1 += 16; /* bump to signer name */
+++
+++		      /* First RRSIG:  get signer in keyname */
+++		      if (!rrsig_labels[nsecs_found])
+++			{
+++			  if (!extract_name(header, plen, &p1, keyname, EXTR_NAME_EXTRACT, 0))
+++			    return DNSSEC_FAIL_BADPACKET;
+++			}
+++		      /* signer must be the same in every SIG we find. */
+++		      else if (!(res = extract_name(header, plen, &p1, keyname, EXTR_NAME_COMPARE, 0)))
+++			return DNSSEC_FAIL_BADPACKET;
+++		      else if (res != 1)
+++			return DNSSEC_FAIL_NONSEC;
+++	     		      
+++		      /* no-of-labels value must be the same in every sig */
+++		      if (!rrsig_labels[nsecs_found])
+++			rrsig_labels[nsecs_found] = label_ptr;
+++		      else if (*rrsig_labels[nsecs_found] != *label_ptr) 
+++			return DNSSEC_FAIL_NONSEC;
+++		    }
++ 		}
+++	      
+++	      p1 = psav + rdlen1;
+++	    }
++ 
++-	      /* Must have found at least one sig. */
++-	      if (!rrsig_labels[nsecs_found])
++-		return DNSSEC_FAIL_NONSEC;
+++	  /* Must have found at least one sig. */
+++	  if (!rrsig_labels[nsecs_found])
+++	    return DNSSEC_FAIL_NONSEC;
+++
+++	  /* signer must  enclose the query name and be a proper ancestor of a DS's name */
+++	  if ((res = hostname_issubdomain(keyname, name)) != 0 && (res == 1 || qtype != T_DS))
+++	    {
+++	      int labels = count_labels(keyname);
+++
+++	      /* Keep only NSEC/NSEC3 from the deepest zone. */
+++	      if (labels >= signer_labels)
+++		{
+++		  if (labels > signer_labels)
+++		    {
+++		      signer_labels = labels;
+++		      nsecs_found = 0;
+++		    }
+++		  nsecset[nsecs_found++] = pstart;
+++		}
++ 	    }
++-	  else if (type == T_NSEC3)
+++	  
+++	  if (type == T_NSEC3)
++ 	    {
++ 	      /* Decode the packet structure enough to check that rdlen is big enough
++ 		 to contain everything other than the type bitmap.
++ 		 (packet checked to be long enough to contain rdlen above)
++-		 We don't need to do any further length checks in check_nes3_coverage()
+++		 We don't need to do any further length checks in check_nsec3_coverage()
++ 		 or prove_non_existence_nsec3() */
++ 	      
++ 	      int salt_len, hash_len;
++@@ -1846,8 +1944,6 @@ static int prove_non_existence(struct dn
++ 
++ 	      p = psav;
++ 	    }
++-
++-	  nsecset[nsecs_found++] = pstart;   
++ 	}
++       
++       p += rdlen;
+diff --git a/package/network/services/dnsmasq/patches/032-Only-pre-qualify-some-CNAMEs-from-a-DNAME.patch b/package/network/services/dnsmasq/patches/032-Only-pre-qualify-some-CNAMEs-from-a-DNAME.patch
+new file mode 100644
+index 0000000..1296169
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/032-Only-pre-qualify-some-CNAMEs-from-a-DNAME.patch
+@@ -0,0 +1,302 @@
++From cc7c34d791857fa7bde1773ff232bec6cda15fa4 Mon Sep 17 00:00:00 2001
++From: Oliver Zimmermann <mail@ozimmermann.com>
++Date: Mon, 7 Dec 2026 09:19:52 +0100
++Subject: [PATCH] Only pre-qualify CNAMEs synthesised from a DNAME that
++ validated.
++
++dnssec_validate_reply() marked any CNAME that could have been
++synthesised from a DNAME in the answer section as validated, before
++and whether or not the DNAME itself validated. In a DS reply an
++unsigned RRset only makes the reply INSECURE, so a forged, unsigned
++"<parent> DNAME <unsigned zone>" plus a matching CNAME at the DS name
++was accepted as proof that the DS does not exist. A signed zone was
++then treated as unsigned and forged records for it were accepted,
++cached and returned. In ordinary replies the unauthenticated CNAME
++was cached as validated.
++
++Validate the DNAME RRsets in the answer section first, then
++pre-qualify only CNAMEs synthesised from a DNAME that validated as
++SECURE, limited to the DNAME's signature TTL, then validate the rest.
++Also reject a CNAME RRset with more than one RR when one of them is
++pre-qualified (RFC 2181 10.1), since the second one would otherwise
++inherit the pre-qualified status.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ src/dnssec.c | 235 +++++++++++++++++++++++++++++++--------------------
++ 1 file changed, 145 insertions(+), 90 deletions(-)
++
++--- a/src/dnssec.c
+++++ b/src/dnssec.c
++@@ -2058,18 +2058,142 @@ static int zone_status(char *name, int c
++    Other RRs in that section missing sigs will not cause am INSECURE reply. We determine this mode
++    if the nons argument is non-NULL.
++ */
+++/* Pre-qualify CNAMEs which could have been synthesised from a DNAME,
+++   so they don't need their own signature (RFC 4035 3.2.3, RFC 6672 5.3.1).
+++   Only a DNAME RRset which has already validated as SECURE (non-zero
+++   rr_status) may do this, otherwise an attacker can supply an unsigned
+++   DNAME and CNAME and have the CNAME treated as validated.
+++   name, keyname, daemon->cname and daemon->workspacename are used as workspace.
+++   Returns 1 on success, 0 for a bad packet or a CNAME RRset with more than one RR. */
+++static int dname_prequalify(struct dns_header *header, size_t plen, unsigned char *ans_start,
+++			    unsigned char **targets, int targetidx, int qclass, char *name, char *keyname)
+++{
+++  unsigned char *p1, *p2, *p3;
+++  int i, j, k, type1, class1, rdlen1, type2, class2, rdlen2;
+++  unsigned long ttl;
+++
+++  for (p1 = ans_start, i = 0; i < ntohs(header->ancount); i++)
+++    {
+++      if (!extract_name(header, plen, &p1, name, EXTR_NAME_EXTRACT, 10))
+++	return 0; /* bad packet */
+++
+++      GETSHORT(type1, p1);
+++      GETSHORT(class1, p1);
+++      p1 += 4; /* TTL */
+++      GETSHORT(rdlen1, p1);
+++
+++      /* Only DNAMEs which have been validated. */
+++      if (type1 != T_DNAME || daemon->rr_status[i] == 0)
+++	{
+++	  if (!ADD_RDLEN(header, p1, plen, rdlen1))
+++	    return 0;
+++	  continue;
+++	}
+++
+++      if (!extract_name(header, plen, &p1, keyname, EXTR_NAME_EXTRACT, 0))
+++	return 0; /* bad packet */
+++
+++      /* We now have the name of the DNAME in name, and the target in keyname.
+++	 Look for any CNAMEs which could have been synthesised from this DNAME
+++	 and pre-qualify them. */
+++      for (p2 = ans_start, j = 0; j < ntohs(header->ancount); j++)
+++	{
+++	  if (!extract_name(header, plen, &p2, daemon->cname, EXTR_NAME_EXTRACT, 10))
+++	    return 0; /* bad packet */
+++
+++	  GETSHORT(type2, p2);
+++	  GETSHORT(class2, p2);
+++	  GETLONG(ttl, p2);
+++	  GETSHORT(rdlen2, p2);
+++
+++	  if (type2 != T_CNAME || class2 != class1)
+++	    {
+++	      if (!ADD_RDLEN(header, p2, plen, rdlen2))
+++		return 0;
+++	    }
+++	  else
+++	    {
+++	      size_t name_prefix_len = strlen(daemon->cname) - strlen(name);
+++
+++	      if (!extract_name(header, plen, &p2, daemon->workspacename, EXTR_NAME_EXTRACT, 0))
+++		return 0; /* bad packet */
+++
+++	      /* We have the name of the CNAME in daemon->cname, and the target in daemon->workspacename.
+++		 See if the CNAME was sythesised from the DNAME.
+++		 CNAME must be <subdomain>.<dname>
+++		 CNAME target must be <subdomain>.<dname_target>
+++		 <subdomain>s must match for name and target. */
+++	      if (hostname_issubdomain(name, daemon->cname) == 1 &&
+++		  hostname_issubdomain(keyname, daemon->workspacename) == 1 &&
+++		  name_prefix_len == strlen(daemon->workspacename) - strlen(keyname))
+++		{
+++		  char save = daemon->cname[name_prefix_len];
+++		  daemon->cname[name_prefix_len] = 0;
+++		  daemon->workspacename[name_prefix_len] = 0;
+++
+++		  if (hostname_isequal(daemon->cname, daemon->workspacename))
+++		    {
+++		      daemon->cname[name_prefix_len] = save;
+++
+++		      /* A CNAME RRset has exactly one RR (RFC 2181 10.1). Reject a second
+++			 one with the same owner, otherwise it would inherit this status
+++			 through the "done already" check in dnssec_validate_reply(). */
+++		      for (p3 = ans_start, k = 0; k < ntohs(header->ancount); k++)
+++			{
+++			  int rc1, type3, class3, rdlen3;
+++
+++			  if (!(rc1 = extract_name(header, plen, &p3, daemon->cname, EXTR_NAME_COMPARE, 10)))
+++			    return 0; /* bad packet */
+++
+++			  GETSHORT(type3, p3);
+++			  GETSHORT(class3, p3);
+++			  p3 += 4; /* TTL */
+++			  GETSHORT(rdlen3, p3);
+++
+++			  if (k != j && rc1 == 1 && type3 == T_CNAME && class3 == class2)
+++			    return 0;
+++
+++			  if (!ADD_RDLEN(header, p3, plen, rdlen3))
+++			    return 0;
+++			}
+++
+++		      /* pre-qualify this as validated, no longer than the DNAME's validation. */
+++		      daemon->rr_status[j] = ttl > 0 ? ttl : 1;
+++		      if (daemon->rr_status[j] > daemon->rr_status[i])
+++			daemon->rr_status[j] = daemon->rr_status[i];
+++
+++		      /* and remove it from the targets we need to have validated answers to. */
+++		      if (class2 == qclass)
+++			for (k = 0; k < targetidx; k++)
+++			  if ((p3 = targets[k]))
+++			    {
+++			      int rc1;
+++			      if (!(rc1 = extract_name(header, plen, &p3, daemon->cname, EXTR_NAME_COMPARE, 0)))
+++				return 0; /* bad packet */
+++
+++			      if (rc1 == 1)
+++				targets[k] = NULL;
+++			    }
+++		    }
+++		}
+++	    }
+++	}
+++    }
+++
+++  return 1;
+++}
+++
++ int dnssec_validate_reply(time_t now, struct dns_header *header, size_t plen, char *name, char *keyname, 
++ 			  int *class, int check_unsigned, int *neganswer, int *prim_ok, int *nons, int *nsec_ttl, int *validate_counter)
++ {
++   static unsigned char **targets = NULL;
++   static int target_sz = 0;
++ 
++-  unsigned char *ans_start, *p1, *p2, *p3;
+++  unsigned char *ans_start, *p1, *p2;
++   int type1, class1, rdlen1 = 0, type2, class2, rdlen2, qclass, qtype, targetidx, gotdname;
++-  int i, j, k, rc = STAT_INSECURE;
+++  int i, j, rc = STAT_INSECURE, pass;
++   int secure = STAT_SECURE;
++   int rc_nsec;
++-  unsigned long ttl;
++   
++   /* extend rr_status if necessary */
++   if (daemon->rr_status_sz < ntohs(header->ancount) + ntohs(header->nscount))
++@@ -2148,93 +2272,12 @@ int dnssec_validate_reply(time_t now, st
++     }
++   
++   /* A DNAME capable of sythesising a CNAME means we don't need to validate the CNAME,
++-     we can just assume that it's valid. RFC 4035 3.2.3 */
++-  if (gotdname)
++-    for (p1 = ans_start, i = 0; i < ntohs(header->ancount); i++) 
++-      {
++-	if (!extract_name(header, plen, &p1, name, EXTR_NAME_EXTRACT, 10))
++-	  return STAT_BOGUS; /* bad packet */
++-	
++-	GETSHORT(type1, p1); 
++-	GETSHORT(class1, p1);
++-	p1 += 4; /* TTL */
++-	GETSHORT(rdlen1, p1);  
++-	
++-	if (type1 != T_DNAME)
++-	  {
++-	    if (!ADD_RDLEN(header, p1, plen, rdlen1))
++-	      return STAT_BOGUS;
++-	  }
++-	else
++-	  {
++-	    if (!extract_name(header, plen, &p1, keyname, EXTR_NAME_EXTRACT, 0))
++-	      return STAT_BOGUS; /* bad packet */
++-	    
++-	    /* We now have the name of the DNAME in name, and the target in keyname.
++-	       Look for any CNAMEs which could have been synthesised from this DNAME
++-	       and pre-qualify them. */
++-	    for (p2 = ans_start, j = 0; j < ntohs(header->ancount); j++)
++-	      {
++-		if (!extract_name(header, plen, &p2, daemon->cname, EXTR_NAME_EXTRACT, 10))
++-		  return STAT_BOGUS; /* bad packet */
++-		
++-		GETSHORT(type2, p2); 
++-		GETSHORT(class2, p2);
++-		GETLONG(ttl, p2);
++-		GETSHORT(rdlen2, p2);  
++-		
++-		if (type2 != T_CNAME || class2 != class1)
++-		  {
++-		    if (!ADD_RDLEN(header, p2, plen, rdlen2))
++-		      return STAT_BOGUS;
++-		  }
++-		else
++-		  {
++-		    size_t name_prefix_len = strlen(daemon->cname) - strlen(name);
++-		    
++-		    if (!extract_name(header, plen, &p2, daemon->workspacename, EXTR_NAME_EXTRACT, 0))
++-		      return STAT_BOGUS; /* bad packet */
++-		    
++-		    /* We have the name of the CNAME in daemon->cname, and the target in daemon->workspacename.
++-		       See if the CNAME was sythesised from the DNAME.
++-		       CNAME must be <subdomain>.<dname>
++-		       CNAME target must be <subdomain>.<dname_target>
++-		       <subdomain>s must match for name and target. */ 
++-		    if (hostname_issubdomain(name, daemon->cname) == 1 &&
++-			hostname_issubdomain(keyname, daemon->workspacename) == 1 &&
++-			name_prefix_len == strlen(daemon->workspacename) - strlen(keyname))
++-		      {
++-			char save = daemon->cname[name_prefix_len];
++-			daemon->cname[name_prefix_len] = 0;
++-			daemon->workspacename[name_prefix_len] = 0;
++-			
++-			if (hostname_isequal(daemon->cname, daemon->workspacename))
++-			  {
++-			    /* pre-qualify this as validated */
++-			    daemon->rr_status[j] = ttl > 0 ? ttl : 1;
++-			    
++-			    /* and remove it from the targets we need to have validated answers to. */
++-			    if (class2 == qclass)
++-			      {
++-				daemon->cname[name_prefix_len] = save;
++-				for (k = 0; k <targetidx; k++)
++-				  if ((p3 = targets[k]))
++-				    {
++-				      int rc1;
++-				      if (!(rc1 = extract_name(header, plen, &p3, daemon->cname, EXTR_NAME_COMPARE, 0)))
++-					return STAT_BOGUS; /* bad packet */
++-				      
++-				      if (rc1 == 1)
++-					targets[k] = NULL;
++-				    }
++-			      }
++-			  }
++-		      }
++-		  }
++-	      }
++-	  }
++-      }
++-  
+++     we can just assume that it's valid. RFC 4035 3.2.3. But only once the DNAME itself
+++     has validated, so pass 0 validates the DNAMEs in the answer section, then
+++     dname_prequalify() marks the CNAMEs synthesised from them and pass 1 does the rest. */
+++  pass = gotdname ? 0 : 1;
+++
+++ next_pass:
++   for (p1 = ans_start, i = 0; i < ntohs(header->ancount) + ntohs(header->nscount); i++)
++     {
++       if (i != 0 && !ADD_RDLEN(header, p1, plen, rdlen1))
++@@ -2252,6 +2295,10 @@ int dnssec_validate_reply(time_t now, st
++       if (type1 == T_RRSIG)
++ 	continue;
++ 
+++      /* Pass 0 does only DNAMEs in the answer section, pass 1 doesn't do them again. */
+++      if (gotdname && i < ntohs(header->ancount) && ((pass == 0) != (type1 == T_DNAME)))
+++	continue;
+++
++       /* Pre-validated by DNAME above don't validate. */
++       if (daemon->rr_status[i] != 0)
++ 	continue;
++@@ -2368,6 +2415,14 @@ int dnssec_validate_reply(time_t now, st
++ 	secure = STAT_INSECURE;
++     }
++ 
+++  if (pass == 0)
+++    {
+++      if (!dname_prequalify(header, plen, ans_start, targets, targetidx, qclass, name, keyname))
+++	return STAT_BOGUS;
+++      pass = 1;
+++      goto next_pass;
+++    }
+++
++ 
++   /* For a DS record, we are interested also in if the answer to the DS query was
++      a CNAME RRset which validated. That's proof that the DS doesn't exist,
+diff --git a/package/network/services/dnsmasq/patches/033-Two-fixes-for-NSEC3-DNSSEC-validation.patch b/package/network/services/dnsmasq/patches/033-Two-fixes-for-NSEC3-DNSSEC-validation.patch
+new file mode 100644
+index 0000000..f387674
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/033-Two-fixes-for-NSEC3-DNSSEC-validation.patch
+@@ -0,0 +1,66 @@
++From 212956a16a2a2336811af04591c0f0f06ec0af67 Mon Sep 17 00:00:00 2001
++From: Oliver Zimmermann <mail@ozimmermann.com>
++Date: Sat, 12 Dec 2026 14:48:26 +0000
++Subject: [PATCH] Two fixes for NSEC3 DNSSEC validation.
++
++1. Stale labels pointer in prove_non_existence(). rrsig_labels[] is filled
++   at index nsecs_found before the signer check. When a deeper signer
++   resets nsecs_found to 0, nsecset[0] becomes the new record, but
++   rrsig_labels[0] still belongs to the discarded one. In
++   prove_non_existence_nsec() the shallower signature's labels count is
++   then applied to the deeper NSEC, and its owner gets rewritten as a
++   wildcard, which widens the range it covers.
++
++2  Wildcard step when the closest encloser is the root. The loop now
++   reaches the root, but the wildcard check does strchr(next_closest, '.'),
++   which is NULL for a one-label next closer. So an NXDOMAIN for "nope" or
++   "login.nope" under a non-opt-out NSEC3 root is BOGUS even with NSEC3s
++   for the root apex, the next closer and "*". Opt-out proofs skip that
++   step, which is why optout-root-full passes. Fails closed, same scope as
++   before (NSEC3-signed root of the tree, master failed these too). The
++   patch hashes "*" in that case.
++---
++ src/dnssec.c | 24 +++++++++++++++++-------
++ 1 file changed, 17 insertions(+), 7 deletions(-)
++
++--- a/src/dnssec.c
+++++ b/src/dnssec.c
++@@ -1746,13 +1746,19 @@ static int prove_non_existence_nsec3(str
++   /* Finally, check that there's no seat of wildcard synthesis */
++   if (wild_offset == 0 && *nons)
++     {
++-      if (!(wildcard = strchr(next_closest, '.')) || wildcard == next_closest)
++-	return DNSSEC_FAIL_NONSEC;
++-      
++-      wildcard--;
++-      *wildcard = '*';
++-      /* move our name to the start of the buffer to avoid pathalogical cases over-running the end in to_wire(). */
++-      memmove(name, wildcard, strlen(wildcard) + 1);
+++      if ((wildcard = strchr(next_closest, '.')))
+++	{
+++	  if (wildcard == next_closest)
+++	    return DNSSEC_FAIL_NONSEC;
+++
+++	  wildcard--;
+++	  *wildcard = '*';
+++	  /* move our name to the start of the buffer to avoid pathalogical cases over-running the end in to_wire(). */
+++	  memmove(name, wildcard, strlen(wildcard) + 1);
+++	}
+++      else
+++	/* closest encloser is the root, so the wildcard is "*" */
+++	strcpy(name, "*");
++       
++       if (dec_counter(validate_counter, NULL))
++ 	return DNSSEC_FAIL_WORK;
++@@ -1911,7 +1917,11 @@ static int prove_non_existence(struct dn
++ 		{
++ 		  if (labels > signer_labels)
++ 		    {
+++		      /* Deeper zone: discard the NSEC/NSEC3s collected so far.
+++			 The labels pointer for this record was stored at the old
+++			 index, so move it down with the record. */
++ 		      signer_labels = labels;
+++		      rrsig_labels[0] = rrsig_labels[nsecs_found];
++ 		      nsecs_found = 0;
++ 		    }
++ 		  nsecset[nsecs_found++] = pstart;
+diff --git a/package/network/services/dnsmasq/patches/034-Fix-DNSSEC-validation-for-next_closest_encloser.patch b/package/network/services/dnsmasq/patches/034-Fix-DNSSEC-validation-for-next_closest_encloser.patch
+new file mode 100644
+index 0000000..550ce0a
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/034-Fix-DNSSEC-validation-for-next_closest_encloser.patch
+@@ -0,0 +1,142 @@
++From 952fc4af7793a7fdab7daaa24fa80d260c3dded0 Mon Sep 17 00:00:00 2001
++From: Simon Kelley <simon@thekelleys.org.uk>
++Date: Sat, 12 Dec 2026 16:59:08 +0000
++Subject: [PATCH] Fix DNSSEC validation for next_closest_encloser with opt-out
++ bit set.
++
++RFC 5155 says:
++
++   The AD bit, as defined by [RFC4035], MUST NOT be set when returning a
++   response containing a closest (provable) encloser proof in which the
++   NSEC3 RR that covers the "next closer" name has the Opt-Out bit set.
++
++Implement this requirement.
++
++Thanks to Oliver Zimmermann for spotting the problem.
++---
++ src/dnsmasq.h |  1 +
++ src/dnssec.c  | 41 +++++++++++++++++++++++++++++------------
++ 2 files changed, 30 insertions(+), 12 deletions(-)
++
++--- a/src/dnsmasq.h
+++++ b/src/dnsmasq.h
++@@ -785,6 +785,7 @@ struct dyndir {
++ #define DNSSEC_FAIL_BADPACKET   0x0400 /* bad packet */
++ #define DNSSEC_FAIL_WORK        0x0800 /* too much crypto */
++ #define DNSSEC_FAIL_UPSTREAM    0x1000 /* SERVFAIL from UPSTREAM */
+++#define DNSSEC_NSEC3_CEOPTOUT   0x2000 /* Not actually an error, closest encloser has opt-out set RFC 5155 para 9.2 */ 
++ 
++ #define STAT_ISEQUAL(a, b)  (((a) & 0xffff0000) == (b))
++ 
++--- a/src/dnssec.c
+++++ b/src/dnssec.c
++@@ -1486,11 +1486,12 @@ static int base32_decode(char *in, unsig
++ 
++ /* return non-zero if we can prove record _doesn't_ exist, 1 for matching NSEC, 2 for falls in a gap. */
++ static int check_nsec3_coverage(struct dns_header *header, size_t plen, int digest_len, unsigned char *digest, int type,
++-				char *workspace1, char *workspace2, unsigned char **nsecs, int nsec_count, int *nons, int name_labels)
+++				char *workspace1, char *workspace2, unsigned char **nsecs, int nsec_count, int *nons,
+++				int name_labels, int *has_optout)
++ {
++   int i, hash_len, salt_len, base32_len, rdlen, flags;
++   unsigned char *p, *psave;
++-
+++ 
++   for (i = 0; i < nsec_count; i++)
++     if ((p = nsecs[i]))
++       {
++@@ -1515,6 +1516,9 @@ static int check_nsec3_coverage(struct d
++ 	  {
++ 	    int rc = memcmp(workspace2, digest, digest_len);
++ 
+++	    if (has_optout)
+++	      *has_optout = flags & 0x01;
+++	    
++ 	    if (rc == 0)
++ 	      {
++ 		/* We found an NSEC3 whose hashed name exactly matches the query, so
++@@ -1595,7 +1599,8 @@ static int prove_non_existence_nsec3(str
++   struct nettle_hash const *hash = NULL;
++   char *closest_encloser, *next_closest, *wildcard;
++   int local_nons, *nons;
++-
+++  int next_closest_has_optout = 0;
+++  
++   /* If our caller doesn't provide a return, we still need this variable. */
++   if (!(nons = nonsp))
++     nons = &local_nons;
++@@ -1677,7 +1682,7 @@ static int prove_non_existence_nsec3(str
++   if ((digest_len = hash_name(name, &digest, hash, salt, salt_len, iterations)) == 0)
++     return DNSSEC_FAIL_NONSEC;
++   
++-  if (check_nsec3_coverage(header, plen, digest_len, digest, type, workspace1, workspace2, nsecs, nsec_count, nons, count_labels(name)) == 1)
+++  if (check_nsec3_coverage(header, plen, digest_len, digest, type, workspace1, workspace2, nsecs, nsec_count, nons, count_labels(name), NULL) == 1)
++     return 0;
++ 
++   *nons = 1;
++@@ -1740,7 +1745,7 @@ static int prove_non_existence_nsec3(str
++   if ((digest_len = hash_name(next_closest, &digest, hash, salt, salt_len, iterations)) == 0)
++     return DNSSEC_FAIL_NONSEC;
++ 
++-  if (check_nsec3_coverage(header, plen, digest_len, digest, type, workspace1, workspace2, nsecs, nsec_count, nons, 1) != 2)
+++  if (check_nsec3_coverage(header, plen, digest_len, digest, type, workspace1, workspace2, nsecs, nsec_count, nons, 1, &next_closest_has_optout) != 2)
++     return DNSSEC_FAIL_NONSEC;
++   
++   /* Finally, check that there's no seat of wildcard synthesis */
++@@ -1766,11 +1771,11 @@ static int prove_non_existence_nsec3(str
++       if ((digest_len = hash_name(name, &digest, hash, salt, salt_len, iterations)) == 0)
++ 	return DNSSEC_FAIL_NONSEC;
++       
++-      if (!check_nsec3_coverage(header, plen, digest_len, digest, type, workspace1, workspace2, nsecs, nsec_count, NULL, 1))
+++      if (!check_nsec3_coverage(header, plen, digest_len, digest, type, workspace1, workspace2, nsecs, nsec_count, NULL, 1, NULL))
++ 	return DNSSEC_FAIL_NONSEC;
++     }
++   
++-  return 0;
+++  return next_closest_has_optout ? DNSSEC_NSEC3_CEOPTOUT : 0;
++ }
++ 
++ /* returns 0 on success, or DNSSEC_FAIL_* value on failure. */
++@@ -2413,7 +2418,7 @@ int dnssec_validate_reply(time_t now, st
++ 		     That's not a problem since if the RRsets later fail
++ 		     we'll return BOGUS then. */
++ 		  if (wild_offset != 0 &&
++-		      ((rc_nsec = prove_non_existence(header, plen, keyname, name, type1, class1, wild_offset, NULL, NULL, validate_counter))) != 0)
+++		      ((rc_nsec = (~DNSSEC_NSEC3_CEOPTOUT & prove_non_existence(header, plen, keyname, name, type1, class1, wild_offset, NULL, NULL, validate_counter)))) != 0)
++ 		    return  (rc_nsec & DNSSEC_FAIL_WORK) ? STAT_ABANDONED : (STAT_BOGUS | rc_nsec);
++ 
++ 		  rc = STAT_SECURE;
++@@ -2442,7 +2447,9 @@ int dnssec_validate_reply(time_t now, st
++      something down the CNAME list doesn't validate or doesn't exist.
++      Note that prim_ok is only valid when neganswer is true, ie either
++      the answer is the requested record or it's a CNAME that ends
++-     in a missing answer or an unsigned zone.
+++     in a missing answer or an unsigned zone. We also use this to tell
+++     our caller that the DS record validated as non-existent when the
+++     proof is such that the AD bit should not be set in the reply.
++   */
++   if (prim_ok)
++     *prim_ok = !targets[0];
++@@ -2470,9 +2477,19 @@ int dnssec_validate_reply(time_t now, st
++ 		if (class)
++ 		  *class = qclass; /* Class for NEED_DS or NEED_KEY */
++ 		return rc;
++-	      } 
++-	    
++-	    return STAT_BOGUS | rc_nsec; /* signed zone, no NSECs */
+++	      }
+++
+++	    /* RFC 5155 para 9.2 */
+++	     if (rc_nsec == DNSSEC_NSEC3_CEOPTOUT)
+++	       {
+++		 secure = STAT_INSECURE;
+++		 /* Return an answer with AD=0, but still use this
+++		    to prove that DS doesn't exist during validation. */
+++		 if (prim_ok)
+++		   *prim_ok = 1;
+++	       }
+++ 	     else 
+++	      return STAT_BOGUS | rc_nsec; /* signed zone, no NSECs */
++ 	  }
++       }
++   
+diff --git a/package/network/services/dnsmasq/patches/035-Fix-two-byte-heap-OOB-write-in-querystr.patch b/package/network/services/dnsmasq/patches/035-Fix-two-byte-heap-OOB-write-in-querystr.patch
+new file mode 100644
+index 0000000..c29352b
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/035-Fix-two-byte-heap-OOB-write-in-querystr.patch
+@@ -0,0 +1,25 @@
++From dba2f524de97fc616ed2323a5c8112056bcd3a34 Mon Sep 17 00:00:00 2001
++From: =?UTF-8?q?=C3=96zg=C3=BCn=20K=C3=BCltekin?= <ozgun@wakefield.co>
++Date: Sat, 12 Dec 2026 20:24:53 +0000
++Subject: [PATCH] Fix two byte heap OOB write in querystr.
++
++---
++ src/cache.c | 6 ++----
++ 1 file changed, 2 insertions(+), 4 deletions(-)
++
++--- a/src/cache.c
+++++ b/src/cache.c
++@@ -2273,11 +2273,9 @@ static char *querystr(char *desc, unsign
++ 	break;
++       }
++ 
+++  len += 2; /* braces or angle brackets */
++   if (desc)
++-    {
++-       len += 2; /* braces */
++-       len += strlen(desc);
++-    }
+++    len += strlen(desc);
++   len++; /* terminator */
++ 
++   if (!expand_buf(&buff, len))
+diff --git a/package/network/services/dnsmasq/patches/036-Read-errors-on-the-UDP-sockets-to-upstream-servers.patch b/package/network/services/dnsmasq/patches/036-Read-errors-on-the-UDP-sockets-to-upstream-servers.patch
+new file mode 100644
+index 0000000..b05edee
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/036-Read-errors-on-the-UDP-sockets-to-upstream-servers.patch
+@@ -0,0 +1,46 @@
++From 457b402e9558ad7ca8fe243c91d04094a9bd27bf Mon Sep 17 00:00:00 2001
++From: =?UTF-8?q?Mateusz=20Trzesi=C5=84ski?= <matjss3346@gmail.com>
++Date: Wed, 16 Dec 2026 18:48:25 +0000
++Subject: [PATCH] Read errors on the UDP sockets to upstream servers.
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Since cc32bce779f2 ("connect() UDP sockets to upstream DNS servers to
++mitigate SAD DNS attack.") these sockets are connected, and the kernel
++reports an ICMP error, such as port unreachable from a server whose DNS
++service is down, as POLLERR. check_dns_listeners() only looked for
++POLLIN: nothing read the error, so poll() returned at once, again and
++again, and dnsmasq used all of a CPU core after one such query.
++
++Check for POLLERR too. recvfrom() in reply_query() then returns the
++error, which clears it.
++
++The same bug and fix were reported for FreshTomato.
++
++Link: https://github.com/FreshTomato-Project/freshtomato-arm/issues/359
++Signed-off-by: Mateusz Trzesiński <matjss3346@gmail.com>
++---
++ src/dnsmasq.c | 4 ++--
++ 1 file changed, 2 insertions(+), 2 deletions(-)
++
++--- a/src/dnsmasq.c
+++++ b/src/dnsmasq.c
++@@ -1992,7 +1992,7 @@ static void check_dns_listeners(time_t n
++   
++   for (i = 0; i < daemon->numrrand; i++)
++     if (daemon->randomsocks[i].refcount != 0 && 
++-	poll_check(daemon->randomsocks[i].fd, POLLIN))
+++	poll_check(daemon->randomsocks[i].fd, POLLIN | POLLERR))
++       {
++ 	reply_query(daemon->randomsocks[i].fd, now);
++ 	return;
++@@ -2000,7 +2000,7 @@ static void check_dns_listeners(time_t n
++   
++   /* Check overflow random sockets too. */
++   for (rfl = daemon->rfl_poll; rfl; rfl = rfl->next)
++-    if (poll_check(rfl->rfd->fd, POLLIN))
+++    if (poll_check(rfl->rfd->fd, POLLIN | POLLERR))
++       {
++ 	reply_query(rfl->rfd->fd, now);
++ 	return;

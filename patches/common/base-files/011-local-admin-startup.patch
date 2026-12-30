@@ -1,0 +1,69 @@
+diff --git a/package/network/services/dropbear/files/dropbear.init b/package/network/services/dropbear/files/dropbear.init
+--- a/package/network/services/dropbear/files/dropbear.init
++++ b/package/network/services/dropbear/files/dropbear.init
+@@ -193,5 +193,8 @@ dropbear_instance()
+ 	[ "${enable}" = "1" ] || return 1
+ 
++	# Apply the same ingress restriction to retained configurations.
++	DirectInterface=lan
++	Interface=
+ 	local iface ndev ipaddrs
+ 
+ 	# 'DirectInterface' should specify single interface
+@@ -366,17 +369,6 @@ load_interfaces()
+ 	config_get_bool enable "$1" enable 1
+ 	[ "${enable}" = "1" ] || return 0
+-
+-	local direct_iface iface
+-	config_get direct_iface "$1" DirectInterface
+-	direct_iface=$(normalize_list "${direct_iface}")
+-	# 'DirectInterface' takes precedence over 'Interface'
+-	if [ -n "${direct_iface}" ] ; then
+-		iface=$(echo "${direct_iface}" | awk '{print $1}')
+-	else
+-		config_get iface "$1" Interface
+-		iface=$(normalize_list "${iface}")
+-	fi
+-	interfaces="${interfaces} ${iface}"
++	interfaces=lan
+ }
+ 
+ boot()
+@@ -388,4 +380,5 @@ boot()
+ start_service()
+ {
++	/usr/bin/bpirouter-apid --admin-ready || return 0
+ 	hk_generate_as_needed
+ 	file_verify /etc/dropbear/authorized_keys config
+@@ -395,4 +391,7 @@ start_service()
+ 
+ 	config_load "${NAME}"
++	local master
++	config_get_bool master main enable 1
++	[ "$master" = 1 ] || return 0
+ 	config_foreach validate_section_dropbear dropbear dropbear_instance
+ }
+diff --git a/package/network/services/uhttpd/files/uhttpd.init b/package/network/services/uhttpd/files/uhttpd.init
+--- a/package/network/services/uhttpd/files/uhttpd.init
++++ b/package/network/services/uhttpd/files/uhttpd.init
+@@ -298,4 +298,5 @@
+ start_service() {
++	/usr/bin/bpirouter-apid --admin-ready || return 0
+ 	config_load uhttpd
+ 	config_foreach start_instance uhttpd
+ }
+diff --git a/package/network/services/dropbear/patches/920-require-interface-binding.patch b/package/network/services/dropbear/patches/920-require-interface-binding.patch
+new file mode 100644
+--- /dev/null
++++ b/package/network/services/dropbear/patches/920-require-interface-binding.patch
+@@ -0,0 +1,10 @@
++--- a/src/netio.c
+++++ b/src/netio.c
++@@ -622,4 +622,7 @@
++ 		if(interface && setsockopt(sock, SOL_SOCKET, SO_BINDTODEVICE, interface, strlen(interface)) < 0) {
+++			err = errno;
++ 			dropbear_log(LOG_WARNING, "Couldn't set SO_BINDTODEVICE");
++ 			TRACE(("Failed setsockopt with errno failure, %d %s", errno, strerror(errno)))
+++			close(sock);
+++			continue;
++ 		}

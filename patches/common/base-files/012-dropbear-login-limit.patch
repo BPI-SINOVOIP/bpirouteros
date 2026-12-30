@@ -1,0 +1,80 @@
+diff --git a/package/network/services/dropbear/patches/921-local-login.patch b/package/network/services/dropbear/patches/921-local-login.patch
+new file mode 100644
+--- /dev/null
++++ b/package/network/services/dropbear/patches/921-local-login.patch
+@@ -0,0 +1,75 @@
++--- a/src/svr-authpasswd.c
+++++ b/src/svr-authpasswd.c
++@@ -32,4 +32,35 @@
++ #include "runopts.h"
+++#include "netio.h"
++ 
++ #if DROPBEAR_SVR_PASSWORD_AUTH
+++
+++/* Use the numeric peer address. The session's SIGCHLD handler must not
+++ * reap the helper before we have read its exit status. */
+++static int local_login(const char *action) {
+++	char *ip = NULL;
+++	sigset_t mask, previous;
+++	pid_t pid, result;
+++	int status;
+++
+++	get_socket_address(ses.sock_in, NULL, NULL, &ip, NULL, 0);
+++	sigemptyset(&mask);
+++	sigaddset(&mask, SIGCHLD);
+++	if (sigprocmask(SIG_BLOCK, &mask, &previous) != 0) {
+++		m_free(ip);
+++		return 0;
+++	}
+++	pid = fork();
+++	if (pid == 0) {
+++		sigprocmask(SIG_SETMASK, &previous, NULL);
+++		execl("/usr/bin/bpirouter-apid", "bpirouter-apid", "--local-login",
+++			"ssh", action, ip, (char *)NULL);
+++		_exit(1);
+++	}
+++	m_free(ip);
+++	do {
+++		result = pid > 0 ? waitpid(pid, &status, 0) : -1;
+++	} while (pid > 0 && result < 0 && errno == EINTR);
+++	sigprocmask(SIG_SETMASK, &previous, NULL);
+++	return pid > 0 && result == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+++}
++ 
++@@ -67,2 +100,8 @@
++ 	password = buf_getstring(ses.payload, &passwordlen);
+++	if (!local_login("check")) {
+++		m_burn(password, passwordlen);
+++		m_free(password);
+++		send_msg_userauth_failure(0, 1);
+++		return;
+++	}
++ 	if (valid_user && passwordlen <= DROPBEAR_MAX_PASSWORD_LEN) {
++@@ -78,2 +117,3 @@
++ 	if (!valid_user) {
+++		local_login("failure");
++ 		send_msg_userauth_failure(0, 1);
++@@ -83,2 +123,3 @@
++ 	if (passwordlen > DROPBEAR_MAX_PASSWORD_LEN) {
+++		local_login("failure");
++ 		dropbear_log(LOG_WARNING,
++@@ -92,2 +133,3 @@
++ 	if (passwdcrypt[0] == '\0') {
+++		local_login("failure");
++ 		dropbear_log(LOG_WARNING, "User '%s' has blank password, rejected",
++@@ -100,2 +142,3 @@
++ 	if (testcrypt == NULL || strnlen(passwdcrypt, 4) < 4 ) {
+++		local_login("failure");
++ 		dropbear_log(LOG_WARNING, "User account '%s' does not accept password",
++@@ -108,2 +152,6 @@
++ 	if (constant_time_strcmp(testcrypt, passwdcrypt) == 0) {
+++		if (!local_login("success")) {
+++			send_msg_userauth_failure(0, 1);
+++			return;
+++		}
++ 		if (svr_opts.multiauthmethod && (ses.authstate.authtypes & ~AUTH_TYPE_PASSWORD)) {
++@@ -125,3 +172,4 @@
++ 	} else {
+++		local_login("failure");
++ 		dropbear_log(LOG_WARNING,
++ 				"Bad password attempt for '%s' from %s",

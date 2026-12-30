@@ -1,0 +1,32 @@
+diff --git a/package/kernel/mt76/patches/900-bpirouter-mt7990-ppdu-tx-rate.patch b/package/kernel/mt76/patches/900-bpirouter-mt7990-ppdu-tx-rate.patch
+new file mode 100644
+--- /dev/null
++++ b/package/kernel/mt76/patches/900-bpirouter-mt7990-ppdu-tx-rate.patch
+@@ -0,0 +1,27 @@
++wifi: mt76: mt7996: update the TX rate from PPDU reports on mt7990
++
++mt7990 has no WA. Its firmware fills the TXD of 802.3 frames and leaves the
++PID at 0, and mt7996_mac_add_txs() drops every report with that PID. The
++station rate then only changes with a frame that asks for a status. An EAPOL
++key frame leaves it at 6 Mbit/s, and AQL limits the station to that rate until
++another such frame happens to go out at a data rate.
++
++Accept PPDU reports with PID 0 on chips without WA.
++
++---
++--- a/mt7996/mac.c
+++++ b/mt7996/mac.c
++@@ -1628,7 +1628,12 @@
++ 	wcidx = le32_get_bits(txs_data[2], MT_TXS2_WCID);
++ 	pid = le32_get_bits(txs_data[3], MT_TXS3_PID);
++ 
++-	if (pid < MT_PACKET_ID_NO_SKB)
+++	/* Without WA the firmware sends 802.3 frames with PID 0. Their PPDU
+++	 * reports still carry the TX rate, which AQL needs.
+++	 */
+++	if (pid < MT_PACKET_ID_NO_SKB &&
+++	    (mt7996_has_wa(dev) ||
+++	     !le32_get_bits(txs_data[0], MT_TXS0_TXS_FORMAT)))
++ 		return;
++ 
++ 	rcu_read_lock();

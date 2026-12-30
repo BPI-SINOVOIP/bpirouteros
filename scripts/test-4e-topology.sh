@@ -12,7 +12,7 @@ TMP=$(mktemp -d -t bpir-4e-topology-test-XXXXXX)
 trap 'rm -rf "$TMP"' EXIT
 TREE="$TMP/kernel"
 mkdir -p "$TREE"
-OPENWRT_REV=f0a60eee2fe051741c643ea6118718aae1ef17fb
+OPENWRT_REV=HEAD
 tar -xJf "$BUILD_DIR/openwrt/dl/linux-6.12.94.tar.xz" -C "$TREE" --strip-components=1 \
     linux-6.12.94/arch/arm64/boot/dts/mediatek linux-6.12.94/include/dt-bindings \
     linux-6.12.94/include/uapi/linux/input-event-codes.h linux-6.12.94/scripts/dtc/libfdt

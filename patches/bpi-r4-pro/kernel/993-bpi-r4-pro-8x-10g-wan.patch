@@ -5,8 +5,8 @@ DT on purpose: phylib cannot drive a clean reset for this firmware-loading PHY
 (as21xxx sets PHY_DETACH_NO_HW_RESET, and the reset-gpios are only ever acquired
 deasserted), so the PHY is reset in u-boot board_late_init instead (see the
 u-boot z13-bpirouter-wan-phy-reset patch) and Linux always probes a freshly
-reset PHY that then reloads its firmware. The c45-id byte-swap seen during
-bring-up is a MediaTek MDIO read artifact (unrelated to reset), handled by the
+reset PHY that then reloads its firmware. The c45-id byte-swap
+is a MediaTek MDIO read artifact (unrelated to reset), handled by the
 read-twice workaround (kernel 985/986); the mdio scan is delayed (kernel 997)
 so the c45 id is ready when get_phy_c45_ids probes it.
 --- a/arch/arm64/boot/dts/mediatek/mt7988a-bananapi-bpi-r4-pro-8x.dts

@@ -1,8 +1,8 @@
 Provisioning LED: expose the SYS LED (GPIO13) as a u-boot gpio-led (R4-Lite).
 
 The board's SYS LED is on SoC GPIO13 (ball B13, fn GPIO13/PWM0), driven via a
-SOT23 buffer, active-high ("Pull High: Enable LED", BPI-R4-Lite-V11 schematic;
-confirmed on-board: `led blue:status off` darkens, `on` lights). The physical
+SOT23 buffer, active-high ("Pull High: Enable LED", BPI-R4-Lite-V11 schematic).
+The physical
 LED is BLUE (the kernel DT also labels it color=BLUE); the label is blue:status.
 The kernel drives this same pin as the PWM act_led, but u-boot has no LED_PWM, so
 the A/B provisioning env's `led blue:status on/off` found no LED.

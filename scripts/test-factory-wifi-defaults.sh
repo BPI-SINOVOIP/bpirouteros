@@ -1,5 +1,5 @@
 #!/bin/bash
-# SYS-45: factory defaults leave every radio off and write no shared key, so
+# Factory defaults leave every radio off and write no shared key, so
 # nothing transmits until the setup wizard sets the owner's password. Runs a
 # path-rewritten copy of 99-bpirouter-defaults against a recording fake uci.
 set -euo pipefail
@@ -15,7 +15,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/etc" "$T/sys/eth0"
-printf '02:00:00:12:32:c6\n' >"$T/sys/eth0/address"
+printf '02:00:00:00:00:01\n' >"$T/sys/eth0/address"
 export CALLS="$T/calls"
 
 cat >"$T/bin/uci" <<'SH'
@@ -46,7 +46,7 @@ for radio in radio0 radio1 radio2; do
 done
 grep -q '^set wireless\.[^ ]*\.key=' "$CALLS" && fail "a Wi-Fi key is written by the factory defaults"
 grep -qx 'set wireless.default_radio2.encryption=sae' "$CALLS" || fail "6 GHz is not WPA3-only"
-grep -qx 'set wireless.default_radio0.ssid=BpiRouter_2.4G_32C6' "$CALLS" || fail "2.4 GHz SSID changed"
+grep -qx 'set wireless.default_radio0.ssid=BpiRouter_2.4G_0001' "$CALLS" || fail "2.4 GHz SSID changed"
 grep -qx 'commit wireless' "$CALLS" || fail "wireless defaults were not committed"
 [ -f "$T/etc/bpirouter/.provisioned" ] || fail "provisioned marker missing"
 

@@ -1,9 +1,8 @@
 Enable the xHCI host the three M.2 Key-B slots hang off.
 
-The SoC dtsi ships both USB controllers disabled and the board DTS never turned
-one on, so /sys/bus/usb/devices was empty and none of the three installed 5G
-modules could be seen -- which looks exactly like a modem, SIM or antenna fault
-and is neither. There was no USB host at all.
+The SoC dtsi ships both USB controllers disabled, so without this patch no
+modem can be seen -- which looks exactly like a modem, SIM or antenna fault
+and is neither.
 
 ssusb1 is the right one: it takes the *_CK_P1 clocks, and the schematic
 (BPI-R4Pro-V10-SCH-20250806, "USB3.2 HUB" / "M.2 KEY B(5G) x3") routes SSUSB_P1
@@ -22,9 +21,9 @@ part of this patch.
 +
 +/* USB host for the three M.2 Key-B slots.
 + *
-+ * The SoC dtsi leaves both xHCI controllers disabled and the board DTS never
-+ * turned one on, so /sys/bus/usb/devices was empty and no module could be seen
-+ * at all -- not a modem, SIM or antenna problem, there was simply no host.
++ * The SoC dtsi leaves both xHCI controllers disabled. With no host enabled,
++ * /sys/bus/usb/devices is empty and no module can be seen at all, which looks
++ * like a modem, SIM or antenna problem.
 + *
 + * ssusb1 is the one: it takes the *_CK_P1 clocks, and the schematic routes
 + * SSUSB_P1 into the VL822-Q7 USB 3.2 hub that feeds all three M.2 Key-B slots

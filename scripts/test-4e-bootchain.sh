@@ -155,7 +155,7 @@ for path in tree.rglob('*'):
 print('PASS: 4E patches apply; three comb packages, pristine/template identity, bootcount, LEDs and recovery wiring agree')
 PY
 
-# Shared template hooks must leave all six existing board outputs unchanged.
+# Shared template hooks must leave the other board outputs unchanged.
 for board in bpi-r3 bpi-r3-mini bpi-r4 bpi-r4-lite bpi-r4-pro openwrt-one; do
     mkdir -p "$TMP/patches/$board/uboot"
     bash "$TMP/env-templates/gen-defenv.sh" --board "$board" >/dev/null
@@ -164,7 +164,7 @@ for board in bpi-r3 bpi-r3-mini bpi-r4 bpi-r4-lite bpi-r4-pro openwrt-one; do
             || fail "shared template changed $board/${patch##*/}"
     done
 done
-echo 'PASS: three-media WAN selection command checks and unchanged six-board templates'
+echo 'PASS: three-media WAN selection command checks and unchanged templates for the other boards'
 
 # Check that the implemented 4E boot chain enables A/B provisioning.
 source "$SCRIPT_DIR/boards.sh"
@@ -172,5 +172,5 @@ board_init bpi-r4-pro-4e
 [ "$AB_ENABLED" = yes ] || fail "4E A/B execution plane (env seed) is not enabled"
 [ "$BOARD_IMPLEMENTED" = yes ] || fail "4E is not declared implemented"
 case " $VALID_BOARDS " in
-    *" bpi-r4-pro-4e "*) fail "step 2 prematurely joined the release set" ;;
+    *" bpi-r4-pro-4e "*) fail "the default board set must not include 4E" ;;
 esac

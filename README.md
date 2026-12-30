@@ -42,8 +42,7 @@ formats, so their extraction tools are still required.
 Host regression checks use Python 3, Git, a C compiler and BusyBox `ash`.
 If BusyBox is installed outside `PATH`, set `BUSYBOX` to its executable path.
 The OpenWrt One checks also use host libubox and prepared U-Boot sources generated
-by the full build; they run after compilation. ImageBuilder requires these
-outputs from a full build of the same board.
+by the full build; they run after compilation.
 
 ## 2. Obtain the repository
 
@@ -105,6 +104,7 @@ acceptance; consult the release notes for per-SKU limitations.
 | BPI-R3 | `bpi-r3` |
 | BPI-R4-Lite | `bpi-r4-lite` |
 | BPI-R3-Mini | `bpi-r3-mini` |
+| BPI-R4-Mini A | `bpi-r4-mini` |
 | OpenWrt One | `openwrt-one` |
 | BPI-R4-Pro 8X | `bpi-r4-pro` |
 | BPI-R4-Pro 4E | `bpi-r4-pro-4e` |
@@ -169,8 +169,7 @@ establish successful flashing or hardware acceptance.
 
 Project code, configurations and patches are included. Upstream OpenWrt, feeds
 and download caches are not included; the build retrieves them over the network.
-Go dependencies can also be downloaded during compilation. The archive download
-lock is not an offline dependency cache. Tailscale's upstream module constraints,
+Go dependencies can also be downloaded during compilation. Tailscale's upstream module constraints,
 linked module versions/checksums and upstream licence notices are installed in
 `/usr/share/tailscale/` in the resulting firmware.
 `proprietary-artifacts/bpirouter-ui.apk` contains the matching UI static assets
@@ -193,5 +192,3 @@ BOARD=bpi-r4
 
 The build uses matching software versions, configurations and UI payloads;
 byte-identical output compared with published images is not required.
-Internal Git history, internal design/acceptance documents and build caches
-are not included.

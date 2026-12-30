@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copyright (C) 2026 Ning <mimallaus@gmail.com>
-# KI-10: OpenWrt's stock Allow-IPSec-ESP and Allow-ISAKMP forward rules carry no
+# OpenWrt's stock Allow-IPSec-ESP and Allow-ISAKMP forward rules carry no
 # address family. With a public IPv6 prefix on the LAN, the internet can then
 # send ESP and UDP 500 straight to LAN hosts. Restrict each rule to IPv4 while it
 # still matches the upstream definition exactly; a rule changed in any way --

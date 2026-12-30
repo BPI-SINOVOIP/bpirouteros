@@ -15,7 +15,7 @@ parser.add_argument('--prepared', action='store_true', help='test the supplied p
 args = parser.parse_args()
 build = Path(__file__).resolve().parents[1]
 openwrt = Path(os.environ.get("OPENWRT_DIR", build / "openwrt"))
-revision = "f0a60eee2fe051741c643ea6118718aae1ef17fb"
+revision = "HEAD"
 host = openwrt / "staging_dir/host"
 jshn = host / "share/libubox/jshn.sh"
 assert jshn.is_file(), "Build the OpenWrt host tools before running this check"

@@ -4,9 +4,8 @@ Connect the MxL86252 2.5G DSA switch on
 gmac2 -> CPU port9 10GBASE-R (mxl862xx-8021q tag); 4x 2.5G = mxl_lan0..3. Own DSA
 tree (dsa,member <1 0>) so it doesn't collide with the internal mt7530. Set
 mdio_bus clock to 12.5 MHz (vendor 8X value) or the switch GPHY mmd reads
-time out. The 10G LAN combo is added on upstream-numbered port13 by the next
-board stage; this is the second XPCS anchor and does not share the CPU port9
-XPCS instance.
+time out. Patch 997a adds the 10G LAN combo on upstream-numbered port13; this
+is the second XPCS anchor and does not share the CPU port9 XPCS instance.
 
 --- a/arch/arm64/boot/dts/mediatek/mt7988a-bananapi-bpi-r4-pro-8x.dts
 +++ b/arch/arm64/boot/dts/mediatek/mt7988a-bananapi-bpi-r4-pro-8x.dts
@@ -34,14 +33,14 @@ XPCS instance.
 +
 +	/* MaxLinear MxL86252 2.5G switch on gmac2 (10GBASE-R uplink, mxl862xx-8021q
 +	 * tag). 4x 2.5G copper = mxl_lan0..3. The 10G LAN combo is added on
-+	 * upstream-numbered switch port13 by the following board stage. */
++	 * upstream-numbered switch port13 by a separate patch. */
 +	switch16: switch@16 {
 +		compatible = "maxlinear,mxl86252";
 +		reg = <16>;
 +		dsa,member = <1 0>;
 +		/* 2.5G LAN ports. The driver is the OpenWrt upstream backport stack;
-+		 * bridge, VLAN and legacy-firmware handling are kept in that single
-+		 * lifecycle rather than a board-local vendor forward-port. */
++		 * bridge, VLAN and legacy-firmware handling are all kept in that
++		 * single driver. */
 +		status = "okay";
 +
 +		ports {

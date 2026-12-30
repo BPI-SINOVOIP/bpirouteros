@@ -16,7 +16,7 @@ parser.add_argument('--kernel', type=Path, required=True)
 parser.add_argument('--uboot', type=Path, required=True)
 args = parser.parse_args()
 build = Path(__file__).resolve().parents[1]
-revision = 'f0a60eee2fe051741c643ea6118718aae1ef17fb'
+revision = 'HEAD'
 openwrt, kernel, uboot = (p.resolve() for p in (args.openwrt, args.kernel, args.uboot))
 dtc = uboot / 'scripts/dtc/dtc'
 libfdt = uboot / 'scripts/dtc/libfdt'
@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory(prefix='lite-mac-') as tmp:
         dtb = root / f'lite-{patched}.dtb'
         subprocess.run([str(dtc), '-q', '-I', 'dts', '-O', 'dtb', '-o', str(dtb)],
                        input=preprocessed, check=True)
-        for mac in ('absent', 'e2:0e:ea:96:4c:c8', '02:11:22:33:44:55'):
+        for mac in ('absent', '02:aa:bb:cc:dd:ee', '02:11:22:33:44:55'):
             subprocess.run([str(executable), str(dtb), mac,
                             str(int(patched and mac != 'absent'))], check=True)
     driver = Path('drivers/net/ethernet/mediatek/mtk_eth_soc.c')

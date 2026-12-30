@@ -2,8 +2,8 @@
 # Executable development/build gate for the mwan3 canonical takeover.
 #
 # The takeover decides "is this state OURS", not "is this one known upstream
-# file", so this gate no longer pins an upstream fingerprint.  It proves the
-# two properties that matter instead: a product state is never rewritten, and
+# file", so this gate pins no upstream fingerprint.  It proves the two
+# properties that matter: a product state is never rewritten, and
 # anything else -- stock, foreign, partial, or a one-field mutation of either --
 # is reset to the canonical state rather than preserved into an unserviceable
 # multi-WAN.
@@ -23,11 +23,11 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 canonical_hash=$(sed -n "s/^CANONICAL_SHA256='\([^']*\)'$/\1/p" "$INIT_SCRIPT")
 [ -n "$canonical_hash" ] || fail "canonicalizer canonical hash constant is missing"
-# An upstream fingerprint must NOT come back: pinning one makes a single
+# There must be no upstream fingerprint: pinning one makes a single
 # upstream byte change fail every board's first boot, and still preserves every
 # other source of foreign state.
 if grep -q "^STOCK_SHA256=" "$INIT_SCRIPT"; then
-	fail "canonicalizer pins an upstream fingerprint again; the decision must be 'is this ours'"
+	fail "canonicalizer pins an upstream fingerprint; the decision must be 'is this ours'"
 fi
 
 TEST_ROOT=$(mktemp -d)
@@ -88,7 +88,7 @@ run_script
 [ "$(sha256sum "$CONFIG" | awk '{print $1}')" = "$canonical_hash" ] || fail "second run changed canonical config"
 
 # A complete product-active state is a zero-write success.  An incomplete
-# product-looking state and arbitrary foreign state remain rejected.
+# product-looking state and arbitrary foreign state are reset.
 cat >"$TEST_ROOT/active" <<'EOF'
 config globals 'globals'
 	option mmx_mask '0x3F00'
@@ -218,7 +218,7 @@ for mutant in "$TEST_ROOT"/mutations/*; do
 done
 [ "$mutation_count" -gt 50 ] || fail "mutation coverage unexpectedly small: $mutation_count"
 
-# Packaging and board-selection checks bind the source test to every rootfs.
+# Packaging and board-selection checks bind the source test to the images.
 grep -Fq '11-bpirouter-mwan3-canonical $(1)/etc/uci-defaults/' "$BASE_MAKEFILE" || \
 	fail "bpirouter-base does not install the canonicalizer"
 grep -Eq '^  DEPENDS:=\+mwan3([[:space:]]|$)' "$BASE_MAKEFILE" || \
@@ -240,4 +240,4 @@ for gate in "$BUILD_DIR/scripts/build-full.sh"; do
 		fail "$(basename "$gate") does not run the mwan3 build gate"
 done
 
-echo "PASS: mwan3 product-state takeover, zero-write idempotence, exclusive ownership, and six-board payload contract ($mutation_count stock + $active_mutation_count active field mutations)"
+echo "PASS: mwan3 product-state takeover, zero-write idempotence, exclusive ownership, and payload contract ($mutation_count stock + $active_mutation_count active field mutations)"

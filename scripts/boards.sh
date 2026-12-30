@@ -12,6 +12,8 @@
 #   AB_POLICY      ab | single+recovery
 #   NAND_SIZE      raw NAND size (golden/recovery sizing)
 #   AB_ENABLED     yes = enable A/B firmware rollback and provisioning.
+#   RAM_BL2        ATF variant of the UART-boot BL2 in the flash kit of the
+#                  NAND-provisioned boards; "<soc>-ram-ddr4" unless set.
 # env-seed params (consumed by build-full.sh when AB_ENABLED=yes & PROVISION_SRC=sd):
 #   ENV_SIZE           CONFIG_ENV_SIZE, mkenvimage -s
 #   ENV_SEED_OFFSET_MB offset in sdcard.img to drop the env image (inside the
@@ -19,22 +21,18 @@
 #   ENV_DEFCONFIG_TAG  build_dir path tag locating tools/mkenvimage + the defenv
 #   ENV_DEFENV_NAME    defenv filename under defenvs/
 
-# Product families: r4, r4-lite, r4-pro (8X/4E), r3, r3-mini, openwrt-one.
-# These span 3 provisioning archetypes — keep ALL of them in mind in any design:
+# Product families: r4, r4-lite, r4-mini, r4-pro (8X/4E), r3, r3-mini, openwrt-one.
+# These span 3 provisioning archetypes:
 #   (1) SD installer -> eMMC product : r4, r4-pro, r4-lite, r3
-#   (2) no-SD, snand-factory -> eMMC : r3-mini
+#   (2) no-SD, snand-factory -> eMMC : r3-mini, r4-mini
 #   (3) NAND-only, A/B in UBI         : openwrt-one
 # NOT built: OpenWrt's device id "bananapi_bpi-r4-poe" is not a PoE board and not
 # a board at all -- its DEVICE_MODEL is "BPi-R4 2.5GE", its DTS is
 # mt7988a-bananapi-bpi-r4-2g5, and it calls Device/bananapi_bpi-r4-common, i.e.
 # it is the R4 fitted with a 2.5GbE PHY, differing only by
-# mt7988-2p5g-phy-firmware. Only the upstream identifier says "poe". Carrying it
-# it as another product would misidentify this hardware variant.
-# Re-adding it is cheap if the variant ever arrives: profile bananapi_bpi-r4-poe,
-# everything else identical to r4 plus that one firmware package.
-# r4-pro had ZERO OpenWrt support in this tree (no DTS/u-boot/recipe); it was
-# brought up (BPI-R4 Pro 8X, MT7988A) from mainline (Frank-w) DTS + OpenWrt
-# PR #21083 back-ported to kernel 6.12, then wired to archetype-1 A/B ~= r4.
+# mt7988-2p5g-phy-firmware. Only the upstream identifier says "poe".
+# r4-pro (BPI-R4 Pro 8X, MT7988A) support comes from mainline (Frank-w) DTS and
+# OpenWrt PR #21083, back-ported to kernel 6.12; its A/B logic follows r4.
 # pkg_arch is the architecture OpenWrt builds PACKAGES for, which is not the
 # board's CPU subtype. filogic uses the lowest common denominator across the
 # subtarget -- aarch64_cortex-a53 -- so r4/r4-lite/r4-pro (a73 cores) still get
@@ -71,51 +69,42 @@ feed_dir() {
     esac
 }
 
-# VALID_BOARDS is the release set, not merely a spelling check: make-release-lock
-# writes it into the lock, rebuild-all builds every entry, and collect/manifest/
-# release-gate all iterate it. Every member must therefore be buildable today.
+# VALID_BOARDS is the set of boards in the release; each must be buildable.
 VALID_BOARDS="bpi-r4  bpi-r4-lite  bpi-r3  bpi-r3-mini  openwrt-one  bpi-r4-pro"
 
-# Identity frozen ahead of implementation. board_init answers for these boards --
-# so provenance, artifact naming and SKU checks are settled before any code
-# exists -- but they are not in the release set. Once source-complete, explicit
-# development prepare/full builds may exercise step 6 without release admission.
-# Graduation is not one edit: the board moves to VALID_BOARDS, sets
-# BOARD_IMPLEMENTED=yes, gains a non-empty RELEASE_REQUIRED_FILES and its
-# provisioning fields, and needs its config and patches to exist. Half of that
-# is what test-sku-identity.sh checks, because a partial graduation is what puts
-# an unbuildable or contract-less board into the release set. bpi-r4-pro-4e
-# is selected by the release-specific board set below; the lock must match it.
-PLANNED_BOARDS="bpi-r4-pro-4e"
+# Boards known to these scripts but not part of the selected release.
+# bpir_select_release_boards moves them into the release set by version; the
+# lock must match it.
+PLANNED_BOARDS="bpi-r4-pro-4e bpi-r4-mini"
 
-# Every release from v1.5.0 on, RC and stable, includes all seven SKUs. The set
-# only grows (owner 2026-11-16): a new board joins through the planned path and
-# none is ever dropped, so admission is a version floor, not a list of releases.
-# Earlier releases keep their six-board set. Admission does not claim hardware
-# acceptance or clear known issues.
+# R4-Pro 4E joins at v1.5.0 and R4-Mini A at v1.7.0, including RCs. The set
+# only grows, so admission is a version floor, not a list of releases.
 bpir_select_release_boards() {
     VALID_BOARDS="bpi-r4 bpi-r4-lite bpi-r3 bpi-r3-mini openwrt-one bpi-r4-pro"
-    PLANNED_BOARDS="bpi-r4-pro-4e"
+    PLANNED_BOARDS="bpi-r4-pro-4e bpi-r4-mini"
     local n='(0|[1-9][0-9]*)'
     if [[ "$1" =~ ^v$n\.$n\.$n(-rc[1-9][0-9]*)?$ ]] &&
         (( BASH_REMATCH[1] > 1 || (BASH_REMATCH[1] == 1 && BASH_REMATCH[2] >= 5) )); then
         VALID_BOARDS+=" bpi-r4-pro-4e"
-        PLANNED_BOARDS=""
+        PLANNED_BOARDS="bpi-r4-mini"
+        if (( BASH_REMATCH[1] > 1 || BASH_REMATCH[2] >= 7 )); then
+            VALID_BOARDS+=" bpi-r4-mini"
+            PLANNED_BOARDS=""
+        fi
     fi
 }
 
 board_init() {
     BOARD="$1"
     # A/B defaults; per-board case overrides. AB_ENABLED=no => env-seed skipped,
-    # i.e. identical to pre-param behavior (the case for un-onboarded boards).
+    # the case for boards without A/B parameters.
     SOC=""; PROD_MEDIUM=""; AB_SUBSTRATE=""; ENV_LOC=""; PROVISION_SRC=""
     AB_POLICY=""; NAND_SIZE=""; AB_ENABLED="no"
-    # Identity may be frozen before the boot chain, DTS and config exist. A board
-    # that answers board_init but cannot yet produce a tree or an image says so
-    # here, so the refusal names the missing work instead of surfacing as a
-    # missing config file three scripts later.
+    # A board that answers board_init but cannot yet produce an image says so here,
+    # so the refusal does not surface later as a missing config file.
     BOARD_IMPLEMENTED="yes"
     ENV_SIZE=""; ENV_SEED_OFFSET_MB=""; ENV_DEFCONFIG_TAG=""; ENV_DEFENV_NAME=""
+    RAM_BL2=""
     case "$BOARD" in
         bpi-r4)
             PROFILE="bananapi_bpi-r4"
@@ -156,8 +145,7 @@ board_init() {
         bpi-r3-mini)
             # BPI-R3 Mini (schematic BPI-R3mini-V10) — MT7986A, eMMC + SPI-NAND,
             # NO SD slot; Airoha EN8811H 2.5G PHY. Archetype 2: provisioning via
-            # snand-factory (no SD installer hop). Pkgs mirror r3 + en8811 — verify
-            # against OpenWrt bananapi_bpi-r3-mini DEVICE_PACKAGES at first build.
+            # snand-factory (no SD installer hop). Pkgs mirror r3 + en8811.
             PROFILE="bananapi_bpi-r3-mini"
             ARCH="aarch64_cortex-a53"
             TARGET="mediatek/filogic"
@@ -173,14 +161,13 @@ board_init() {
             # MT7981B integrated Wi-Fi 6 dual-band + Airoha EN8811H 2.5G WAN PHY
             WIFI_PKGS="kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware kmod-phy-airoha-en8811h wpad-mbedtls -wpad-basic-mbedtls"
             SOC="mt7981b"; PROD_MEDIUM="nand"; AB_SUBSTRATE="ubi-vol"
-            ENV_LOC="ubi"; PROVISION_SRC="factory.ubi"; AB_POLICY="ab"; NAND_SIZE="256M"  # SPI-NAND holds the whole system incl A/B; two 80M overlays and two FIT volumes
+            ENV_LOC="ubi"; PROVISION_SRC="factory.ubi"; AB_POLICY="ab"; NAND_SIZE="256M"  # SPI-NAND holds the whole system incl A/B; two 48 MiB overlays and two 64 MiB FIT volumes
             AB_ENABLED="yes"
             ;;
         bpi-r4-pro)
             # BPI-R4 Pro 8X (schematic BPI-R4Pro-V10) — MT7988A like r4, 8GB DDR4,
             # eMMC + 256M SPI-NAND (W25N02GV) + microSD. Archetype 1 (SD->eMMC); A/B
-            # logic reuses r4. Brought up from mainline (Frank-w) DTS + OpenWrt PR
-            # #21083 back-ported to kernel 6.12 (this tree had zero r4-pro support).
+            # logic reuses r4.
             # ATF (PLAT=mt7988, DDR4) and ramoops@0x42ff0000 reuse r4 as-is (vendor
             # BSP boot log confirms 8GB DDR4 trains + pstore at 0x42ff0000).
             # MxL862xx and AS21xxx are modules. START=19 makes a bounded PHY
@@ -204,12 +191,9 @@ board_init() {
             ;;
         bpi-r4-pro-4e)
             # Second SKU of the R4-Pro family, not a runtime variant of the 8X:
-            # 4GB DDR4, no AS21010P, and a boot-time static WAN combo. Frozen from
+            # 4GB DDR4, no AS21010P, and a boot-time static WAN combo. See
             # CM99.Block Diagram 4E, sheet 21 of BPI-R4Pro-V10-SCH-20250806.pdf
-            # bpi-r4-pro keeps meaning the 8X exactly and
-            # is not renamed, so every R4-Pro artifact name carries 8x or 4e.
-            #
-            # Release admission is selected by bpir_select_release_boards.
+            # bpi-r4-pro means the 8X; every R4-Pro artifact name carries 8x or 4e.
             PROFILE="bananapi_bpi-r4-pro-4e"
             ARCH="aarch64_cortex-a73"
             TARGET="mediatek/filogic"
@@ -222,13 +206,32 @@ board_init() {
             AB_ENABLED="yes"
             BOARD_IMPLEMENTED="yes"
             ;;
+        bpi-r4-mini)
+            # BPI-R4 Mini A (schematic BPI-R4mini-V11) -- MT7987A like r4-lite,
+            # 2GB DDR4, eMMC + 256M SPI-NAND, NO SD slot. Archetype 2 like
+            # r3-mini: the snand-factory image installs the eMMC. LAN is an
+            # Airoha AN8811HB (kernel patch 995), WAN the SoC's 2.5G PHY.
+            # Release builds from v1.7.0 require this board's own flashkit.
+            PROFILE="bananapi_bpi-r4-mini"
+            ARCH="aarch64_cortex-a53"
+            TARGET="mediatek/filogic"
+            # Wi-Fi is an on-board MT7990,
+            # which mt7996e drives with its own firmware package.
+            WIFI_PKGS="kmod-mt7996e kmod-mt7990-firmware mt7987-2p5g-phy-firmware kmod-phy-airoha-an8811hb wpad-mbedtls -wpad-basic-mbedtls"
+            SOC="mt7987a"; PROD_MEDIUM="emmc"; AB_SUBSTRATE="mmc-part"
+            ENV_LOC="mmc"; PROVISION_SRC="snand-factory"; AB_POLICY="ab"; NAND_SIZE="256M"
+            AB_ENABLED="yes"
+            RAM_BL2="mt7987-ram-comb"
+            ;;
         *)
             echo "Unknown board: $BOARD"
             echo "Valid boards: $VALID_BOARDS"
-            echo "Planned (no release admission): $PLANNED_BOARDS"
+            echo "Not in this release: $PLANNED_BOARDS"
             exit 1
             ;;
     esac
+
+    [ -n "$RAM_BL2" ] || RAM_BL2="${SOC%[a-z]}-ram-ddr4"
 
     # Formal completeness is an exact filename contract: an unrelated eMMC FIP
     # or NOR factory image cannot stand in for the provisioning artifact.
@@ -317,7 +320,6 @@ $RELEASE_BASE.manifest"
             ;;
         bpi-r4-pro-4e)
             # Same media roles, independently SKU-named ordinary comb inputs.
-            # PLANNED_BOARDS still refuses release publication during step 6.
             RELEASE_REQUIRED_FILES="
 $RELEASE_BASE-emmc-bl31-uboot.fip
 $RELEASE_BASE-emmc-gpt.bin
@@ -329,11 +331,23 @@ $RELEASE_BASE-snand-preloader.bin
 $RELEASE_BASE-squashfs-sysupgrade.itb
 $RELEASE_BASE.manifest"
             ;;
+        bpi-r4-mini)
+            RELEASE_REQUIRED_FILES="
+mt7987-ram-comb-bl2.bin
+$RELEASE_BASE-emmc-bl31-uboot.fip
+$RELEASE_BASE-emmc-gpt.bin
+$RELEASE_BASE-emmc-preloader.bin
+$RELEASE_BASE-flashkit.tar.gz
+$RELEASE_BASE-initramfs-kernel.bin
+$RELEASE_BASE-snand-bl31-uboot.fip
+$RELEASE_BASE-snand-factory.bin
+$RELEASE_BASE-snand-preloader.bin
+$RELEASE_BASE-squashfs-sysupgrade.itb
+$RELEASE_BASE.manifest"
+            ;;
         *)
-            # Fail closed. This case had no default arm, so a board registered
-            # above but forgotten here got an empty contract -- and an empty
-            # required-file set treats any set of outputs, including none, as a
-            # complete release.
+            # Fail closed: an empty required-file set would treat any set of
+            # outputs, including none, as a complete release.
             echo "No release file contract for board: $BOARD" >&2
             exit 1
             ;;

@@ -9,11 +9,9 @@
 # write, and that refusal is only safe if the shipped state is a product state.
 #
 # The decision is "is this OURS", not "is this that one known upstream file".
-# The previous frozen-stock-hash form broke in two ways: one upstream byte
-# change turned every board's first boot into a hard failure, and every other
-# source of foreign state (LuCI, a hand-edit, an older product revision) was
-# preserved into a permanently unserviceable multi-WAN with no in-product way
-# out.  The strict reader decides instead:
+# Matching the hash of one stock file would break on any upstream byte change,
+# and would preserve every other foreign state (LuCI, a hand-edit, an older
+# product revision) into an unserviceable multi-WAN.  The strict reader decides:
 #
 #   product state (including the canonical globals-only state) -> keep, 0 writes
 #   anything else                                              -> reset

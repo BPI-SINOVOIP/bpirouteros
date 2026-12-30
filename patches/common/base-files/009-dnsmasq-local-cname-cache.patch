@@ -1,0 +1,23 @@
+diff --git a/package/network/services/dnsmasq/patches/910-local-cname-cache.patch b/package/network/services/dnsmasq/patches/910-local-cname-cache.patch
+new file mode 100644
+--- /dev/null
++++ b/package/network/services/dnsmasq/patches/910-local-cname-cache.patch
+@@ -0,0 +1,18 @@
++--- a/src/rfc1035.c
+++++ b/src/rfc1035.c
++@@ -957,4 +957,13 @@
++ 	      if (qtype != T_CNAME)
++-		goto cname_loop;
++-
+++		{
+++		  int first, last;
+++
+++		  /* Do not let an upstream alias seed the cache for a local rule.
+++		     Keep processing the reply, including rebind checks. */
+++		  if (lookup_domain(name, flags & (F_IPV4 | F_IPV6), &first, &last) &&
+++		      (daemon->serverarray[first]->flags & SERV_LITERAL_ADDRESS))
+++		    no_cache_dnssec = 1;
+++		  goto cname_loop;
+++		}
+++
++ 	      found = 1;

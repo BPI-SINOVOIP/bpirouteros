@@ -43,9 +43,9 @@ def check(lock_path, config_path, scope):
         if git('rev-parse', 'HEAD') != commit:
             raise ValueError(f'feed {name} snapshot differs from the lock')
         if git('status', '--porcelain'):
-            # prepare applies the product package patches to the packages feed.
+            # Prepare applies product patches to the packages and LuCI feeds.
             # Compare against that exact result without modifying the checkout.
-            patches = sorted((config.parent / 'patches/common/packages').glob('*.patch')) if name == 'packages' else []
+            patches = sorted((config.parent / 'patches/common' / name).glob('*.patch')) if name in ('packages', 'luci') else []
             if not patches:
                 raise ValueError(f'feed {name} has unexpected local changes')
             with tempfile.TemporaryDirectory(prefix='bpir-feed-index-') as temporary:

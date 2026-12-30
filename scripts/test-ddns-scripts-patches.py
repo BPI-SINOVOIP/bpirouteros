@@ -217,8 +217,8 @@ with tempfile.TemporaryDirectory(prefix='bpir-ddns-') as directory:
     for name, ok, bad in (
             ('dynu.com', ['good 203.0.113.5', 'nochg 203.0.113.5'], ['badauth', 'nohost', 'notfqdn', '911', 'abuse']),
             ('afraid.org-v2-token',
-             ['Updated bpir-x.mooo.com from 198.18.0.1 to 203.0.113.5 in 0.4 seconds',
-              'No IP change detected for bpir-x.mooo.com with IP 203.0.113.5, skipping update',
+             ['Updated host.example.net from 198.18.0.1 to 203.0.113.5 in 0.4 seconds',
+              'No IP change detected for host.example.net with IP 203.0.113.5, skipping update',
               'ERROR: Address 203.0.113.5 has not changed.'],
              ['ERROR: Invalid update URL (2)', 'ERROR: Unable to locate this record']),
             # Anchored: an error page that merely contains "ok" (e.g. "token") is not an OK.

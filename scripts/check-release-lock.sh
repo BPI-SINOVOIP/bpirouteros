@@ -7,7 +7,7 @@
 # hashes -- so it has to be checked against reality at the point of use, not
 # assumed correct because a file is present.
 #
-# Same contract as check-prepared.sh and check-artifacts.sh: report and stop,
+# Same contract as check-prepared.sh: report and stop,
 # never repair. Regenerating a lock to make it match is how a release ends up
 # described by inputs that were never the ones frozen.
 #
@@ -96,10 +96,9 @@ def sha(p):
     return h.hexdigest()
 # A non-source input whose redistribution rights are unconfirmed is REMOVED
 # from a published tree on purpose, so in tree scope its absence is the correct
-# state and its presence is the error. Merely relaxing "must exist" would have
-# hidden a genuinely missing input; inverting it makes the lock the authority on
-# what may be published, and catches the more serious mistake -- a blob that
-# went out despite unconfirmed rights.
+# state and its presence is the error. Inverting the test makes the lock the
+# authority on what may be published, and catches the more serious mistake -- a
+# blob that went out despite unconfirmed rights.
 for key,label in (("patches","patch"),("configs","config"),("non_source_inputs","input")):
     for e in lock.get(key,[]):
         p=os.path.join(base,e["path"])

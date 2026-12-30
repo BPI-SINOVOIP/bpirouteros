@@ -1,6 +1,6 @@
 filogic: use software activity indication for R4-Pro 8X combo LEDs
 
-AS21010 hardware activity did not follow traffic on the tested 8X.
+AS21010 hardware activity does not follow traffic on the 8X.
 Keep hardware link indication, but select software netdev activity by
 using a non-default interval on the two yellow LEDs. Set the interval
 before enabling netdev rules: the kernel rejects interval changes once

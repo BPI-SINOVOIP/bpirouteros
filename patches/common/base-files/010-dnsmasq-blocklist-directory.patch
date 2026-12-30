@@ -1,0 +1,19 @@
+diff --git a/package/network/services/dnsmasq/files/dnsmasq.init b/package/network/services/dnsmasq/files/dnsmasq.init
+--- a/package/network/services/dnsmasq/files/dnsmasq.init
++++ b/package/network/services/dnsmasq/files/dnsmasq.init
+@@ -1069,4 +1069,15 @@
+ 	local serversfile
+ 	config_get serversfile "$cfg" "serversfile"
++	if [ "$cfg" = "$DEFAULT_INSTANCE" ] && [ -z "$serversfile" ]; then
++		local rulesdir=/var/run/bpirouter-dnsblock
++		mkdir -p "$rulesdir"
++		if [ ! -f "$rulesdir/rules" ]; then
++			/usr/bin/bpirouter-apid --dnsblock-boot || logger -t dnsmasq "DNS list unavailable"
++			[ -f "$rulesdir/rules" ] || touch "$rulesdir/rules"
++		fi
++		xappend "--servers-file=$rulesdir/rules"
++		append EXTRA_MOUNT "$rulesdir"
++	fi
++
+ 	[ -n "$serversfile" ] && {
+ 		xappend "--servers-file=$serversfile"

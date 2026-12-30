@@ -14,7 +14,7 @@ new file mode 100644
 + 				peerStatusFromNode(ss, sn)
 ++				ss.Expired = ss.Expired || b.keyExpired
 + 				if cm := sn.CapMap(); cm.Len() > 0 {
-+ 					ss.Capabilities = make([]tailcfg.NodeCapability, 1, cm.Len()+1)
++ 					ss.Capabilities = make([]nodecap.Cap, 1, cm.Len()+1)
 + 					ss.Capabilities[0] = "HTTPS://TAILSCALE.COM/s/DEPRECATED-NODE-CAPS#see-https://github.com/tailscale/tailscale/issues/11508"
 +--- a/ipn/ipnlocal/state_test.go
 ++++ b/ipn/ipnlocal/state_test.go
@@ -48,7 +48,7 @@ new file mode 100644
 ++	}
 + 
 + 	var cc, previousCC *mockControl
-+ 	b.SetControlClientGetterForTesting(func(opts controlclient.Options) (controlclient.Client, error) {
++ 	b.ForTest().SetControlClientGetter(func(opts controlclient.Options) (controlclient.Client, error) {
 +@@ -448,6 +465,7 @@
 + 		// Verify the actual facts about our state
 + 		c.Assert(needsLogin(b), qt.IsTrue)

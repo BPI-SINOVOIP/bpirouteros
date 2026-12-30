@@ -1,0 +1,15 @@
+diff --git a/package/network/services/uhttpd/patches/920-local-login-source.patch b/package/network/services/uhttpd/patches/920-local-login-source.patch
+new file mode 100644
+--- /dev/null
++++ b/package/network/services/uhttpd/patches/920-local-login-source.patch
+@@ -0,0 +1,10 @@
++--- a/proc.c
+++++ b/proc.c
++@@ -39,2 +39,3 @@
++ 	__header(x_http_method_override, x-http-method-override) \
+++	__header(x_real_ip, x-real-ip) \
++ 	__header(http_auth_user, http-auth-user) \
++@@ -71,2 +72,3 @@
++ 	{ "HTTP_X_HTTP_METHOD_OVERRIDE", HDR_x_http_method_override },
+++	{ "HTTP_X_REAL_IP", HDR_x_real_ip },
++ 	{ "HTTP_AUTH_USER", HDR_http_auth_user },

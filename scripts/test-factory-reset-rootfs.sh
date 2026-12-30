@@ -6,9 +6,9 @@ BUILD_DIR=${BPIR_BUILD_DIR:-$(dirname "$SCRIPT_DIR")}
 FEEDS_DIR=${BPIR_FEEDS_DIR:-$BUILD_DIR/feeds/bpirouter}
 SOURCE="$FEEDS_DIR/net/bpirouter-base/files"
 PATCH="$BUILD_DIR/patches/common/base-files/z13-bpirouter-factory-reset-button.patch"
-TMP=$(mktemp -d -t bpir-fr1-rootfs-XXXXXX)
+TMP=$(mktemp -d -t bpir-factory-reset-rootfs-XXXXXX)
 trap 'rm -rf "$TMP"' EXIT
-fail() { echo "FAIL: FR-1 source/rootfs: $*" >&2; exit 1; }
+fail() { echo "FAIL: factory-reset source/rootfs: $*" >&2; exit 1; }
 must_refuse() {
 	if "$@" >"$TMP/refused.log" 2>&1; then
 		fail "mutation was accepted: $*"
@@ -31,7 +31,7 @@ cp "$BUILD_DIR/openwrt/package/base-files/files/etc/rc.button/reset" \
 	"$PATCH_TREE/package/base-files/files/etc/rc.button/reset"
 git -C "$PATCH_TREE" init -q
 git -C "$PATCH_TREE" add package/base-files/files/etc/rc.button/reset
-git -C "$PATCH_TREE" -c user.name=fr1-test -c user.email=fr1@example.invalid commit -qm baseline
+git -C "$PATCH_TREE" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm baseline
 if git -C "$PATCH_TREE" apply --check "$PATCH" 2>/dev/null; then
 	git -C "$PATCH_TREE" apply "$PATCH"
 elif ! git -C "$PATCH_TREE" apply --reverse --check "$PATCH" 2>/dev/null; then
@@ -81,8 +81,8 @@ sed -i '/physical factory reset accepted/d' "$ROOT/usr/bin/bpirouter-apid"
 must_refuse "$SCRIPT_DIR/check-factory-reset-rootfs.sh" "$ROOT"
 
 for gate in "$BUILD_DIR/scripts/build-full.sh"; do
-	grep -Fq 'test-factory-reset-rootfs.sh' "$gate" || fail "$(basename "$gate") omits FR-1 source gate"
-	grep -Fq 'check-factory-reset-rootfs.sh' "$gate" || fail "$(basename "$gate") omits FR-1 assembled-root gate"
+	grep -Fq 'test-factory-reset-rootfs.sh' "$gate" || fail "$(basename "$gate") omits the factory-reset source gate"
+	grep -Fq 'check-factory-reset-rootfs.sh' "$gate" || fail "$(basename "$gate") omits the factory-reset assembled-root gate"
 done
 
-echo "PASS: FR-1 physical reset payload and assembled-root anti-mutations"
+echo "PASS: physical factory-reset payload and assembled-root anti-mutations"

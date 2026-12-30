@@ -26,8 +26,8 @@ class ComboMigrationTest(unittest.TestCase):
             helper = root / 'target/linux/mediatek/filogic/base-files/lib/functions/bpirouter-combo-leds.sh'
             self.assertTrue(helper.exists())
             self.assertFalse((root / 'target/linux/mediatek/filogic/base-files/etc/uci-defaults/99-bpirouter-combo-led-activity').exists())
-            # Persistent UCI state, including missing-section errors. Unlike
-            # the former print-only stub, reads observe preceding mutations.
+            # Persistent UCI state, including missing-section errors. Reads
+            # observe preceding mutations.
             uci = root / 'uci'
             uci.write_text(f'#!{sys.executable}\n' + '''
 import json, os, pathlib, sys

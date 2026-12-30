@@ -1,5 +1,5 @@
 A/B: split the single UBI `fit` volume into `fit-a`/`fit-b` and add
-/chosen rootdisk-spim-nand-a/-b phandles (openwrt-one, mt7981b, Track B).
+/chosen rootdisk-spim-nand-a/-b phandles (openwrt-one, mt7981b).
 
 NAND-only board: A/B lives in UBI, not GPT. The kernel binds the root
 block device by matching a ubiblock's parent (UBI volume) of_node against
@@ -12,8 +12,7 @@ Static `rootdisk` and plain `rootdisk-spim-nand` both default to fit-a so an
 un-patched u-boot / unset active_slot still boots slot A, matching z03's
 fallback. volname uses hyphens (fit-a/fit-b) per existing DTS convention.
 
-Two separate hunks (the /chosen and volumes nodes are ~300 lines apart);
-applied via `git apply` whose --check fails loudly, so no silent-drop risk.
+Two separate hunks: the /chosen and volumes nodes are ~300 lines apart.
 
 diff --git a/target/linux/mediatek/dts/mt7981b-openwrt-one.dts b/target/linux/mediatek/dts/mt7981b-openwrt-one.dts
 index 173054b..d81477f 100644

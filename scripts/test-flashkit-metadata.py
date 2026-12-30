@@ -17,7 +17,8 @@ def digest(path):
 
 
 class FlashkitMetadataTest(unittest.TestCase):
-    def check_board(self, board, profile, soc, fip):
+    def check_board(self, board, profile, soc, fip, runbook, private=False,
+                    ram='ram-ddr4'):
         with tempfile.TemporaryDirectory(prefix='bpir-flashkit-metadata-') as temporary:
             root = Path(temporary)
             build = root / 'bpirouter-build'
@@ -31,7 +32,7 @@ class FlashkitMetadataTest(unittest.TestCase):
             target = root / 'bin/targets/mediatek/filogic'
             target.mkdir(parents=True)
             base = f'openwrt-mediatek-filogic-{profile}'
-            (target / f'{soc}-ram-ddr4-bl2.bin').write_bytes(b'fixture BL2')
+            (target / f'{soc}-{ram}-bl2.bin').write_bytes(b'fixture BL2')
             (target / f'{base}-{fip}-bl31-uboot.fip').write_bytes(b'fixture FIP')
             factory = target / f'{base}-snand-factory.bin'
             archive = target / f'{base}-flashkit.tar.gz'
@@ -61,8 +62,8 @@ class FlashkitMetadataTest(unittest.TestCase):
                                       'INSTALLATION.md', 'INSTALLATION.zh-CN.md'):
                             self.assertEqual(kit.extractfile(f'flashkit-{board}/{guide}').read(),
                                              (guides / guide).read_bytes())
-                        runbook = 'RUNBOOK-r3mini.md' if board == 'bpi-r3-mini' else 'RUNBOOK-openwrt-one.md'
                         entry = kit.extractfile(f'flashkit-{board}/{runbook}').read().decode()
+                        kit.getmember(f'flashkit-{board}/{ram}-bl2.bin')
                         self.assertIn('[Installation](INSTALLATION.md)', entry)
                         self.assertNotIn('Hardware-validated', entry)
                     self.assertTrue(sums.exists(), 'flashkit must create its checksum table')
@@ -87,10 +88,14 @@ class FlashkitMetadataTest(unittest.TestCase):
             self.assertEqual(sums.read_text(), duplicate)
 
     def test_r3_mini(self):
-        self.check_board('bpi-r3-mini', 'bananapi_bpi-r3-mini', 'mt7986', 'snand')
+        self.check_board('bpi-r3-mini', 'bananapi_bpi-r3-mini', 'mt7986', 'snand', 'RUNBOOK-r3mini.md')
 
     def test_openwrt_one(self):
-        self.check_board('openwrt-one', 'openwrt_one', 'mt7981', 'ram')
+        self.check_board('openwrt-one', 'openwrt_one', 'mt7981', 'ram', 'RUNBOOK-openwrt-one.md')
+
+    def test_r4_mini(self):
+        self.check_board('bpi-r4-mini', 'bananapi_bpi-r4-mini', 'mt7987', 'snand',
+                         'RUNBOOK-r4mini.md', ram='ram-comb')
 
 
 if __name__ == '__main__':

@@ -52,8 +52,7 @@ done
    or: ... --reference-firmware <already-extracted as21x1x_fw.bin>
 
 --reference-firmware exists for batch use. Pulling one file out of a 600 MB xz
-archive takes seconds, and doing it once per image made a six-board release
-check time out; the caller extracts once and passes the result."
+archive takes seconds; the caller extracts once and passes the result."
 [ -f "$IMAGE" ] || die "no such image: $IMAGE"
 [ -z "$LFW" ] || [ -f "$LFW" ] || die "no such linux-firmware archive: $LFW"
 [ -z "$REF" ] || [ -f "$REF" ] || die "no such reference firmware: $REF"
@@ -64,19 +63,14 @@ BASE="openwrt-mediatek-filogic-$PROFILE"
 
 FW=as21x1x_fw.bin
 
-# The board is passed in, never inferred from the file name. Inferring it meant
-# renaming an image turned the last two checks off silently, and those are
-# exactly the checks a rename would need to skip.
-# Every board is listed explicitly. board_init already rejects an unknown board,
-# so the old `*) NEEDS_FW=no` could only ever catch a board that IS registered in
-# boards.sh but was forgotten here -- and it answered "no firmware needed" for it,
-# which is indistinguishable from a correct verdict and silently skips the whole
-# firmware policy. Adding the seventh SKU is exactly that situation, so the
-# default now fails instead of guessing.
+# The board is passed in, never inferred from the file name: renaming an image
+# must not turn a check off. Every board is listed explicitly, and an unlisted
+# one fails instead of silently skipping the firmware policy.
 case "$BOARD" in
     bpi-r4-pro)    NEEDS_FW=yes ;;   # AS21010P 10G PHYs need as21x1x_fw.bin
     bpi-r4-pro-4e) NEEDS_FW=no  ;;   # 4E carries no AS21010P (schematic sheet 21)
     bpi-r4|bpi-r4-lite|bpi-r3|bpi-r3-mini|openwrt-one) NEEDS_FW=no ;;
+    bpi-r4-mini)   NEEDS_FW=no  ;;   # AN8811HB firmware is a rootfs package from linux-firmware
     *) die "no firmware policy registered for board: $BOARD" ;;
 esac
 
@@ -143,10 +137,7 @@ PYRAW
 fi
 
 # ── The reference bytes, from one exact archive ──
-# It used to take a directory and pick with `ls | head -1`. The shared download
-# directory holds four linux-firmware releases and that picks the oldest --
-# 20230804, which predates this firmware entirely. A check that quietly reads
-# the wrong reference is worse than no check.
+# Read the reference from one named archive, never from a directory search.
 if [ -n "$REF" ]; then
     SRC="$REF"
     EXPECT=$(sha256sum "$SRC" | cut -d' ' -f1)
@@ -180,11 +171,9 @@ fi
 
 # ── 1. No published artifact may carry it in a kernel ──
 # Every kernel component of every FIT in the artifact, not just the first. The
-# sysupgrade image has one; initramfs-kernel.bin is also a FIT and was being
-# collected into the release manifest without ever being checked, which is the
-# same blob in the same excluded form under a different file name.
+# sysupgrade image has one; initramfs-kernel.bin is also a FIT.
 # An sdcard image is a gzipped disk image with the sysupgrade FIT written into a
-# partition. Two things that do not work, both tried:
+# partition. Two things that do not work:
 #
 #   - cutting the FIT out using the totalsize in its header. OpenWrt builds it
 #     with external data, so totalsize covers only the structure -- tens of
@@ -318,9 +307,8 @@ ok "/lib/firmware/$FW present and matches the locked input"
 #
 # Every judgement about that service -- present, parses, loads the deferred module,
 # never unbinds the switch, modules shipped, no early autoload, and the behavioral
-# scenarios -- lives in check-as21xxx-rootfs.sh, which is frozen and hashed with
-# this script. A second copy here is what let two anti-unbind regexes drift apart
-# once already, so unpack the rootfs and let the one gate decide.
+# scenarios -- lives in check-as21xxx-rootfs.sh, so unpack the rootfs and let
+# that one gate decide.
 unsquashfs -q -d "$TMP/root2" -f "$TMP/rootfs.sqfs" \
   "etc/init.d/bpirouter-as21xxx-fw" \
   "etc/uci-defaults/99-bpirouter-as21xxx-fw" \

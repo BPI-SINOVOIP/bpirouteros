@@ -3,10 +3,17 @@
 [English](INSTALLATION.md) · [功能与限制](FEATURES.zh-CN.md)
 
 请使用与准备安装的版本配套的文件和功能说明。
-本手册用于 v1.6 首次安装、完整重装及从 BpiRouter v1.5 迁移。
+本手册用于 v1.7 首次安装和完整重装。
 安装会清除目标存储中的设置和数据，不要从其他厂商固件直接升级。
 
-### 从 BpiRouter v1.5 迁移
+### 更新已安装的 BpiRouter
+
+从 v1.6 更新时，请先备份设置，再按照发布说明，在“系统 → 固件”中使用对应型号的升级镜像。
+确认管理页面和网络连接正常后再确认固件试用。第 1 节列出的文件用于完整安装。
+
+### 旧版迁移（从 BpiRouter v1.5 到 v1.6）
+
+以下说明仅适用于 v1.5 已有的七个型号。这一步请使用 v1.6 配套文件。
 
 - **OpenWrt One：**提前备份设置，使用**第 3 节的 v1.6 One flashkit 及串口
   下载工具**完整重装。无论是否保留设置，都不能在线升级，也不能用旧固件的
@@ -34,6 +41,7 @@
 | BPI-R4-Pro 4E | `bpi-r4-pro-4e` | `openwrt-mediatek-filogic-bananapi_bpi-r4-pro-4e-sdcard.img.gz` |
 | BPI-R3-Mini | `bpi-r3-mini` | `openwrt-mediatek-filogic-bananapi_bpi-r3-mini-flashkit.tar.gz` |
 | OpenWrt One | `openwrt-one` | `openwrt-mediatek-filogic-openwrt_one-flashkit.tar.gz` |
+| BPI-R4-Mini A（自 v1.7 起） | `bpi-r4-mini` | `openwrt-mediatek-filogic-bananapi_bpi-r4-mini-flashkit.tar.gz` |
 
 8X 和 4E、不同板型、不同版本之间不得混用文件。
 `sysupgrade.itb` 不是首次安装文件。不要猜测存储位置并写入单独文件。
@@ -94,8 +102,9 @@ SD 卡是安装介质，不是日常运行系统的存储。
 
 ## 3. 不带 SD 卡槽的板型
 
-适用于 BPI-R3-Mini 和 OpenWrt One。准备对应 flashkit、FAT32 格式的 U 盘、
-串口适配器和 x86_64 Linux 电脑。安装包中的文件应保持配套。
+适用于 BPI-R3-Mini、OpenWrt One 和 BPI-R4-Mini A。准备对应 flashkit、FAT32 格式的
+U 盘、串口适配器（BPI-R4-Mini A 不需要）和 x86_64 Linux 电脑。安装包中的文件应保持配套。
+BPI-R4-Mini A 的第 3 至 5 步不同，见[该板的小节](#bpi-r4-mini-a)。
 
 ### 准备 U 盘并启动安装程序
 
@@ -126,13 +135,38 @@ SD 卡是安装介质，不是日常运行系统的存储。
    等待 `eMMC OK: set strap to eMMC and power-cycle`。
 3. 断电，选择 eMMC 启动，再上电，继续第 4 节。
 
+### BPI-R4-Mini A
+
+此板自带 USB 转串口，不需要另接串口适配器；它在 Linux 上通常是 `/dev/ttyACM0`。
+下载工具必须使用下面的波特率参数，默认速率在此板上会失败。
+开始前按厂家说明确认 NAND 和 eMMC 两档的拨码位置；板上标识不明确时，先向比派公司
+获取，不要猜测。
+
+1. 完成上面的第 1、2 步。板子断电时插入 U 盘，用 USB 线将板子的串口连接到电脑。
+   U 盘必须在上电前插好，否则不会装入新版本。
+2. 关闭串口终端，在解压出的安装包目录运行下列命令，将 `/dev/ttyACM0` 替换为实际串口：
+
+   ```bash
+   ./mtk_uartboot -s /dev/ttyACM0 -p ram-comb-bl2.bin --aarch64 -f snand-uboot.fip \
+       --brom-load-baudrate 115200 --bl2-load-baudrate 460800
+   ```
+
+3. 工具显示 `Handshake...` 后给板子上电，启动拨码不需要改动。约一分钟后工具结束，
+   重新打开串口终端。等待 `NAND OK: remove USB, strap NAND, power-cycle`。
+   若写入或校验失败，不要继续下一步。若此处出现的是 `eMMC OK` 或
+   `eMMC INSTALL FAILED`，说明没有读到 U 盘，新版本没有装入：断电，检查 U 盘和
+   两个文件后从第 1 步重来。
+4. 断电，取出 U 盘，将拨码拨到 NAND 启动，再上电。
+   等待 `eMMC OK: set strap to eMMC and power-cycle`。若显示 `eMMC INSTALL FAILED`，不要继续。
+5. 断电，将拨码拨到 eMMC 启动，再上电，继续第 4 节。
+
 ### OpenWrt One 后续步骤
 
 1. 通过下载工具启动的安装程序会自动读取 U 盘，此入口不需要按恢复键。
 2. 等待 `PROVISION OK - booting NAND` 和自动重启。
    写入完成后断电，取出 U 盘，选择 NAND 启动后上电，继续第 4 节。
    此板没有 eMMC 阶段。
-3. 仅在已通过串口下载工具安装对应 v1.6 系统后，才可使用它的 NAND 启动按键
+3. 仅在已通过串口下载工具安装 v1.6 或更新版本的分区布局后，才可使用 NAND 启动按键
    入口进行后续完整重装。选择 NAND 启动，在断电时插入同版本配套 U 盘，
    按住背面的 reset/back 键上电，等待
    `USB restore done - rebooting`。此操作同样清除设置。

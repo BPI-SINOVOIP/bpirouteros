@@ -16,7 +16,7 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=${1:-}
 fail() { echo "FAIL: rootfs integrity: $*" >&2; exit 1; }
-# Optional: the formal acceptance tool bundle that will run on this rootfs.
+# Optional: a bundle of on-device test tools that will run on this rootfs.
 ACCEPTANCE_TOOLS=
 if [ $# -gt 1 ]; then
 	[ $# -eq 3 ] && [ "$2" = --acceptance-tools ] \
@@ -26,7 +26,7 @@ fi
 
 # The rootfs must be supplied. This gate runs after ASSEMBLY, and the rc.d
 # links it checks are created by each package's postinst during assembly -- the
-# staging tree this used to fall back to has an empty /etc/rc.d, so the search
+# staging tree has an empty /etc/rc.d, so the search
 # must be performed on the assembled root.
 [ -n "$ROOT" ] || fail "usage: $(basename "$0") <assembled-rootfs>"
 [ -d "$ROOT" ] || fail "target rootfs $ROOT is not a directory"
@@ -44,6 +44,7 @@ for file in \
 	etc/init.d/bpirouter-api etc/init.d/bpirouter-cfg-recovery \
 	etc/init.d/bpirouter-vpn-prepare usr/bin/bpirouter-apid \
 	etc/init.d/bpirouter-ota-restore usr/libexec/bpirouter-ota-restore \
+	lib/upgrade/zz-bpirouter-traffic.sh \
 	etc/uci-defaults/11-bpirouter-mwan3-canonical \
 	etc/uci-defaults/12-bpirouter-sqm-canonical \
 	etc/uci-defaults/13-bpirouter-offload-disabled \
@@ -130,6 +131,19 @@ check_link S20network network
 check_link S99bpirouter-api bpirouter-api
 
 [ -x "$ROOT/usr/bin/bpirouter-apid" ] || fail "apid is not executable"
+grep -aFq 'admin-ready' "$ROOT/usr/bin/bpirouter-apid" || fail "apid lacks the setup gate"
+for component in usr/bin/bpirouter-apid usr/sbin/dropbear usr/share/ucode/luci/dispatcher.uc; do
+	grep -aFq 'local-login' "$ROOT/$component" || fail "$component lacks login throttling"
+done
+grep -aFq 'HTTP_X_REAL_IP' "$ROOT/usr/sbin/uhttpd" || fail "uhttpd lacks the LuCI login source"
+for service in dropbear uhttpd; do
+	awk '/^start_service\(\)/ { start=1; next }
+	     start && /^[[:space:]]*\{?[[:space:]]*$/ { next }
+	     start { ok=($0 ~ /^[[:space:]]*\/usr\/bin\/bpirouter-apid --admin-ready \|\| return 0$/); exit }
+	     END { exit !ok }' "$ROOT/etc/init.d/$service" || fail "$service lacks its setup gate"
+done
+grep -Eq '^[[:space:]]*DirectInterface=lan$' "$ROOT/etc/init.d/dropbear" ||
+	fail "Dropbear lacks main LAN binding"
 grep -aFq -- 'prepare-vpn-firewall' "$ROOT/usr/bin/bpirouter-apid" ||
 	fail "apid lacks the VPN preparation entry point"
 vpn_prepare=$ROOT/etc/init.d/bpirouter-vpn-prepare
@@ -139,6 +153,18 @@ grep -Fq '"$PROG" --prepare-vpn-firewall || logger' "$vpn_prepare" ||
 	fail "VPN preparation does not invoke the preparation entry point with a diagnostic"
 
 ota_restore_init=$ROOT/etc/init.d/bpirouter-ota-restore
+grep -aFq -- 'ota-config-device' "$ROOT/usr/bin/bpirouter-apid" ||
+	fail "apid lacks the verified OTA configuration device lookup"
+grep -Fq -- '"$apid" --ota-config-device' "$ROOT/usr/libexec/bpirouter-ota-restore" ||
+	fail "OTA restore does not use the verified configuration device"
+grep -aFq -- 'restore-traffic' "$ROOT/usr/bin/bpirouter-apid" ||
+	fail "apid lacks the OTA traffic import entry point"
+grep -Fq -- '"$apid" --restore-traffic' "$ROOT/usr/libexec/bpirouter-ota-restore" ||
+	fail "OTA restore does not invoke the optional traffic import"
+grep -Eq '^sysupgrade_init_conffiles=.* bpirouter_ota_exclude_traffic"' "$ROOT/lib/upgrade/zz-bpirouter-traffic.sh" ||
+	fail "OTA backup does not register the traffic exclusion"
+grep -Fq 'CONFFILES="$CONF_BACKUP.conffiles"' "$ROOT/lib/upgrade/zz-bpirouter-traffic.sh" ||
+	fail "OTA backup does not isolate the sysupgrade file list"
 grep -Fq 'PROG=${BPIR_OTA_RESTORE_PROG:-/usr/libexec/bpirouter-ota-restore}' "$ota_restore_init" ||
 	fail "OTA restore init does not select the immutable every-boot helper"
 grep -Eq '^[[:space:]]*"\$PROG"[[:space:]]*$' "$ota_restore_init" ||
@@ -147,10 +173,9 @@ grep -Eq '^[[:space:]]*"\$PROG"[[:space:]]*$' "$ota_restore_init" ||
 # Nothing the product ships may gate a service start. rc.common runs for every
 # init script including network at boot, so a non-zero exit from anything
 # spliced in here is indistinguishable from "this board has no network", with
-# no way in except serial or a factory reset. Whatever the next reason to add
-# an admission check is, this is not the place: it can only ever subtract
-# availability, and it defends against nobody -- root is the only account on
-# the device, and root can bypass any check it can also delete.
+# no way in except serial or a factory reset. An admission check here could only
+# subtract availability: root is the only account on the device, and root can
+# bypass any check it can also delete.
 if [ -f "$ROOT/etc/rc.common" ] && grep -Eq 'bpir|bpirouter' "$ROOT/etc/rc.common"; then
 	fail "etc/rc.common carries a product hook; service start must never be gated"
 fi
@@ -161,9 +186,7 @@ fi
 # on disk is complete whatever it does, so a board that skips recovery still
 # comes up -- on the generation it booted with.
 #
-# This is the property the withdrawn fence did not have, and it is the reason
-# that fence turned one missing `stat` into boards that would not start their
-# network. Anything added to this script must keep it.
+# Anything added to this script must keep this property.
 recovery=$ROOT/etc/init.d/bpirouter-cfg-recovery
 grep -Eq '^[[:space:]]*/usr/bin/bpirouter-apid --recover-config \|\| true[[:space:]]*$' "$recovery" ||
 	fail "bpirouter-cfg-recovery does not run the recovery so that it cannot fail the boot"
@@ -180,11 +203,9 @@ fi
 # actually happens instead: an author reaches for a command that exists on
 # every development machine and on no shipped image.
 #
-# These are exactly such commands. Of this list our own images provide fewer
-# than half; none is a BusyBox default we can rely on. A hit must therefore be
-# backed by a real file in this rootfs. `stat` is now selected explicitly for
-# formal acceptance; the others remain available only when an equally explicit
-# package selection or dependency provides them.
+# These are exactly such commands. None is a BusyBox default we can rely on, so
+# a hit must be backed by a real file in this rootfs, provided by an explicit
+# package selection or dependency.
 #
 # This does not prove a script's dependencies are complete. It makes the
 # recurring way they are incomplete a build failure.
@@ -234,14 +255,13 @@ for shell_dir in \
 	[ -z "$found" ] || shell_files="${shell_files}${shell_files:+$'\n'}$found"
 done
 
-# Formal acceptance tools are delivered beside the image (bpirouter-ui
-# scripts/acceptance-bundle.sh) and must never be packaged into it. They still
+# On-device test tools are never packaged into the image. They still
 # run on this rootfs, so a supplied bundle is scanned against its command
 # surface like the product's own shell; their names carry no bpirouter prefix
 # and the shared library sits one level deeper.
 acceptance_dir=$ROOT/usr/share/bpirouter/acceptance
 [ ! -e "$acceptance_dir" ] && [ ! -L "$acceptance_dir" ] \
-	|| fail "rootfs carries formal acceptance tools at /usr/share/bpirouter/acceptance"
+	|| fail "rootfs carries on-device test tools at /usr/share/bpirouter/acceptance"
 if [ -n "$ACCEPTANCE_TOOLS" ]; then
 	[ -d "$ACCEPTANCE_TOOLS" ] && [ ! -L "$ACCEPTANCE_TOOLS" ] \
 		|| fail "acceptance tool bundle is redirected or not a directory: $ACCEPTANCE_TOOLS"

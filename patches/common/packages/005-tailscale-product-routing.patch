@@ -35,7 +35,7 @@ new file mode 100644
 +-		r.logf("mwan3 on openWRT detected, switching policy base priority to 1300")
 + 	}
 + 
-+ 	r.v6Available = linuxfw.CheckIPv6(r.logf) == nil
++ 	r.fixupWSLMTU()
 +@@ -1401,7 +1384,7 @@
 + // ipRules returns the appropriate list of ip rules to be used by Tailscale. See
 + // comments on baseIPRules and ubntIPRules for more details.

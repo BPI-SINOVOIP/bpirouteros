@@ -1,7 +1,7 @@
 A/B: build the UBI factory image with two fit volumes (fit-a + fit-b),
 plus the provisioning u-boot fip artifact.
 
-openwrt-one is NAND-only; A/B lives in UBI (Track B). The stock recipe packs a
+openwrt-one is NAND-only; A/B lives in UBI. The stock recipe packs a
 single `fit` volume; this splits it into fit-a and fit-b, both populated with the
 same golden sysupgrade.itb, so first boot has both slots bootable. The kernel DTS
 (z10) binds rootdisk to fit-a/fit-b by volname; u-boot z03 selects the slot.

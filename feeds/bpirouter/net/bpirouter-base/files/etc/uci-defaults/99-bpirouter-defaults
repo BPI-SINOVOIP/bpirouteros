@@ -34,7 +34,7 @@ for radio in $(uci show wireless 2>/dev/null | grep '=wifi-device' | cut -d= -f1
     # Do not guess the deployment country. Until the operator selects one,
     # leaving it unset keeps the kernel on its conservative world domain.
     uci -q delete wireless.${radio}.country
-    # SYS-45: no radio transmits until the setup wizard sets the owner's own
+    # No radio transmits until the setup wizard sets the owner's own
     # password. A shared factory key would let anyone in range join before the
     # owner and, with root still passwordless, take the router over. First
     # setup is wired; the wizard (or the Wi-Fi page) turns the radios on.

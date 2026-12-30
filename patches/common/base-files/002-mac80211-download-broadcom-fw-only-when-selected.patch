@@ -3,9 +3,7 @@ Download Broadcom's b43/brcmsmac firmware only when a package needs it.
 OpenWrt registers both Download rules unconditionally, so `make download`
 fetches two proprietary Broadcom firmware tarballs on every build regardless of
 configuration. No BpiRouter board selects kmod-b43 or kmod-brcmsmac, so they are
-never used -- but they are fetched, and they land in any source cache collected
-from a real download, where they become two non-redistributable blobs in a
-bundle that has no reason to carry them.
+never used.
 
 Guarding the registration on the config symbol leaves the packages working for
 anyone who does select them.

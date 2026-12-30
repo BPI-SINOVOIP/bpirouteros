@@ -2,10 +2,9 @@ Add Bananapi BPI-R4 Pro 8X U-Boot board support (MT7988A).
 
 Mirror of 450-add-bpi-r4 for the BPI-R4 Pro 8X: 3 defconfigs
 (emmc/sdmmc/snand), board DTS (dtsi + sd/emmc) and 3 stock-style defenvs.
-Same MT7988A SoC as r4; minimal-port bring-up uses the MT7988 internal
-switch only. SPI-NAND is 256MB (ubi 0x200000..0x10000000). The status LED
-is on a PCA9555 I2C expander (not a SoC GPIO), so the gpio-leds node is
-omitted for now (defenv led calls degrade to non-fatal warnings).
+Same MT7988A SoC as r4; U-Boot networking uses the MT7988 internal switch
+only. SPI-NAND is 256MB (ubi 0x200000..0x10000000). The system LEDs are on a
+PCA9555 I2C expander, not SoC GPIOs; patch z12 adds them.
 
 --- /dev/null
 +++ b/configs/mt7988a_bananapi_bpi-r4-pro-8x-emmc_defconfig

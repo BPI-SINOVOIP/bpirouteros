@@ -49,6 +49,8 @@ OUT="$BUILD_DIR/patches/$BOARD/uboot"
 # Optional board-owned boot preparation. Empty defaults keep
 # every existing board's rendered environment byte-identical.
 BOOTM_PREPARE=${BOOTM_PREPARE:-}
+# LED commands for a failed golden restore; empty leaves the LEDs as they are.
+GR_FAILED=${GR_FAILED:-}
 EXTRA_ENV=${EXTRA_ENV:-}
 
 # esc <val> -> escape sed-replacement specials (\\ & and the | delimiter). Values may
@@ -73,6 +75,7 @@ render_base() {
 		-e "s|@GR_EN8811H@|$(esc "$GR_EN8811H")|g" \
 		-e "s|@EMMC_WRITE_EN8811H_FW@|$(esc "$EMMC_WRITE_EN8811H_FW")|g" \
         -e "s|@LED_FAULT@|$(esc "$LED_FAULT")|g" \
+        -e "s|@GR_FAILED@|$(esc "$GR_FAILED")|g" \
         -e "s|@RESET_FACTORY_SNAND@|$(esc "$RESET_FACTORY_SNAND")|g" \
         -e "s|@BOOTM_PREPARE@|$(esc "$BOOTM_PREPARE")|g" \
         "$SCRIPT_DIR/media/$1.env.in"

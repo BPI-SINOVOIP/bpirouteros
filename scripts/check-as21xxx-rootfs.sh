@@ -3,11 +3,8 @@
 # carries against deterministic hardware fixtures.
 #
 # This is the whole gate: structure and behaviour, in one file with no external
-# script dependency. It runs from build-full.sh against the assembled rootfs and
-# from check-firmware-policy.sh against a rootfs unpacked out of a published
-# image -- the latter from a frozen, read-only release-gate snapshot, which is
-# why it must not reach for a sibling script. Source greps alone cannot prove
-# that an optional 10G-PHY failure still preserves the four base MxL ports.
+# script dependency. Source greps alone cannot prove that an optional 10G-PHY
+# failure still preserves the four base MxL ports.
 set -eu
 
 ROOT=${1:-}
@@ -28,12 +25,8 @@ UCI_DEFAULT="$ROOT/etc/uci-defaults/99-bpirouter-as21xxx-fw"
   The firmware would be present and the PHY would never be bound to it."
 [ -f "$UCI_DEFAULT" ] || fail "assembled rootfs has no AS21xxx first-boot launcher.
   The service would neither run on first deployment nor enable future boot recovery."
-# Parsed, not merely present. A shipped image once carried this script with its
-# closing brace missing -- a hand-edited patch hunk header was one line short, so
-# git apply dropped the last line. `sh -n` on the source file passed, the patch
-# applied cleanly, and the board booted with the PHY unbound and "syntax error:
-# unexpected end of file" in the log. What matters is the file that shipped, so
-# that is what gets parsed, and below, sourced and executed.
+# Parsed, not merely present: check the file that is actually in the image, not
+# only its source. Below, it is also sourced and executed.
 sh -n "$SCRIPT" || fail "assembled AS21xxx service does not parse"
 sh -n "$UCI_DEFAULT" || fail "assembled AS21xxx first-boot launcher does not parse"
 grep -Fxq '/etc/init.d/bpirouter-as21xxx-fw boot' "$UCI_DEFAULT" \

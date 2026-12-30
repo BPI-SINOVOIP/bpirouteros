@@ -38,17 +38,14 @@ done
 
 source "$SCRIPT_DIR/boards.sh"
 ARCH=$(pkg_arch)
-# Resolved from feeds.conf, not assumed: a published tree keeps its feed inside
-# itself, and the sibling path this used to hardcode pointed outside it.
+# Resolved from feeds.conf, not assumed.
 FEED_ROOT="$(feed_dir)" || die "cannot resolve the bpirouter feed"
 FEED_FILES="$FEED_ROOT/net/bpirouter-ui/files"
 [ -d "$FEED_ROOT/net/bpirouter-ui" ] || die "no bpirouter-ui package at $FEED_ROOT"
 
 # apk is a host tool OpenWrt builds itself. A tree that has only just been
 # fetched has no staging_dir yet, so the first artifact build on a clean
-# checkout has to bootstrap it -- the earlier version simply required it to
-# exist, which held only because it was always tested on a tree that had
-# already been built once.
+# checkout has to bootstrap it.
 APK="$WORK_DIR/staging_dir/host/bin/apk"
 TMPLOG=$(mktemp -t bpir-apkboot-XXXXXX)
 trap 'rm -f "$TMPLOG"' EXIT
@@ -59,9 +56,7 @@ if [ ! -x "$APK" ]; then
     # output redirected that appears as a build that never finishes rather than
     # a prompt. Closing stdin turns it into an immediate failure with a reason.
     #
-    # The log is kept and shown on failure for the same reason: the previous
-    # version sent both streams to /dev/null, so "waiting for a terminal" and
-    # "compiling" were indistinguishable from the outside.
+    # The log is kept and shown on failure for the same reason.
     # tools/install first. apk's host build depends on lua/host, which unpacks
     # its source with libdeflate-gzip -- a tool from tools/, absent on a tree
     # that has never been built. Asking for the package target alone skips the
@@ -170,12 +165,7 @@ BAD=$(cd "$TMP/payload" && find . -mindepth 1 \
 [ -z "$BAD" ] || { echo "$BAD" | head -10; die "payload has paths outside the allowlist"; }
 
 # The required list is DERIVED from the package Makefile, not written out here.
-# The hand-maintained version claimed to cover every unconditional install and
-# missed five of eleven -- /etc/bpirouter-version, both init.d scripts and both
-# uci-defaults -- so a truncated or hostile artifact passed staging and failed
-# later at package compile, where it reads as a packaging fault. A list kept in
-# step by hand drifts the moment the Makefile changes; one read from the
-# Makefile cannot.
+# A list kept in step by hand drifts the moment the Makefile changes.
 MK="$FEED_ROOT/net/bpirouter-ui/Makefile"
 [ -f "$MK" ] || die "no package Makefile at $MK"
 REQUIRED=$(python3 - "$MK" "$TMP/payload" <<'PYEOF'

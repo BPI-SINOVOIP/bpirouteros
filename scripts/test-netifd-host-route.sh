@@ -44,7 +44,7 @@ done
 git -C "$reprepare" apply --whitespace=nowarn "$BUILD_DIR/patches/common/openwrt/006-netifd-host-route-lifetime.patch"
 cmp "$package_patch" "$reprepare/$inner_path"
 
-# The former cleanup list must leave the old file and reject reapplication.
+# A cleanup list without it must leave the old file and reject reapplication.
 sed '\|package/network/config/netifd/patches/903-bpirouter-host-route-lifetime.patch|d' \
 	"$source_helper" >"$scratch_dir/old-source-helper.sh"
 cp "$scratch_dir/old-package.patch" "$reprepare/$inner_path"
@@ -121,13 +121,13 @@ for file in route-functions dependency-functions interface-functions; do
 	cp "$scratch_dir/$file.inc" "$scratch_dir/$file.fixed"
 done
 
-# Reintroduce the actual former teardown callback: a disconnected interface
+# Reintroduce the unpatched teardown callback: a disconnected interface
 # keeps its dependency and endpoint route. The same executable test must fail.
 cp "$scratch_dir/task-finish.inc" "$scratch_dir/task-finish.fixed"
 sed '/if (!state->proto.iface->autostart)/,+1d' "$scratch_dir/task-finish.fixed" >"$scratch_dir/task-finish.inc"
 compile
 if "$scratch_dir/check" >"$scratch_dir/negative.log" 2>&1; then
-	echo "host-route regression test accepted former teardown" >&2
+	echo "host-route regression test accepted the unpatched teardown" >&2
 	exit 1
 fi
 cp "$scratch_dir/task-finish.fixed" "$scratch_dir/task-finish.inc"

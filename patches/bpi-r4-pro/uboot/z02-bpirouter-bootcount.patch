@@ -1,4 +1,4 @@
-Enable env-backed u-boot bootcount on BPI-R4 (A/B rollback foundation).
+Enable env-backed u-boot bootcount on BPI-R4 Pro (A/B rollback foundation).
 
 With CONFIG_BOOTCOUNT_LIMIT + _ENV + _ALTBOOTCMD, autoboot increments a
 boot counter stored in the u-boot env (gated by the `upgrade_available`
@@ -6,9 +6,7 @@ env var, so normal boots neither count nor write flash) and runs
 `altbootcmd` instead of `bootcmd` once the counter exceeds the env
 `bootlimit`. This is the mechanism the A/B slot-switch logic builds on.
 
-Enabled on all three R4 media defconfigs so the mechanism can be
-validated quickly on the SD u-boot (fast reflash) before being wired
-into the eMMC product env.
+Enabled in the eMMC, SD and SPI-NAND defconfigs.
 
 --- a/configs/mt7988a_bananapi_bpi-r4-pro-8x-emmc_defconfig
 +++ b/configs/mt7988a_bananapi_bpi-r4-pro-8x-emmc_defconfig

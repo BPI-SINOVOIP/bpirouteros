@@ -1,9 +1,8 @@
-arm64: dts: mediatek: add Banana Pi BPI-R4 Pro 8X (minimal)
+arm64: dts: mediatek: add Banana Pi BPI-R4 Pro 8X
 
-New MT7988A board (this kernel had no r4-pro support). Minimal bring-up:
-MT7988 internal switch as the management path, eMMC/SD/256MB SPI-NAND,
-UART0 console and the reset button. The 4x2.5G (MaxLinear) and 2x10G
-(Aeonsemi) ports use out-of-tree drivers and are added later.
+Base board support: MT7988 internal switch, eMMC/SD/256MB SPI-NAND, UART0
+console and the reset button. The 4x2.5G (MaxLinear) and 2x10G (Aeonsemi)
+ports are added by patches 993, 996 and 997a.
 
 --- a/arch/arm64/boot/dts/mediatek/Makefile
 +++ b/arch/arm64/boot/dts/mediatek/Makefile
@@ -30,11 +29,11 @@ UART0 console and the reset button. The 4x2.5G (MaxLinear) and 2x10G
 @@ -0,0 +1,178 @@
 +// SPDX-License-Identifier: (GPL-2.0 OR MIT)
 +/*
-+ * Banana Pi BPI-R4 Pro 8X (MT7988A) - minimal bring-up.
++ * Banana Pi BPI-R4 Pro 8X (MT7988A).
 + *
 + * Boots from the MT7988 internal switch (management path) + eMMC/SD/SPI-NAND.
 + * The 4x 2.5G ports (MaxLinear MxL862xx switch) and 2x 10G ports (Aeonsemi
-+ * AS21xxx) use out-of-tree drivers and are added in a later step.
++ * AS21xxx) use out-of-tree drivers and are added by separate patches.
 + */
 +
 +/dts-v1/;

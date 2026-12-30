@@ -1,0 +1,64 @@
+diff --git a/package/libs/libubox/Makefile b/package/libs/libubox/Makefile
+index 59329deb..3f3fb86f 100644
+--- a/package/libs/libubox/Makefile
++++ b/package/libs/libubox/Makefile
+@@ -1,7 +1,7 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=libubox
+-PKG_RELEASE=1
++PKG_RELEASE=2
+ 
+ PKG_SOURCE_PROTO:=git
+ PKG_SOURCE_URL=$(PROJECT_GIT)/project/libubox.git
+diff --git a/package/libs/libubox/patches/001-uloop-fix-use-after-free-when-cancelling-interval-ti.patch b/package/libs/libubox/patches/001-uloop-fix-use-after-free-when-cancelling-interval-ti.patch
+new file mode 100644
+index 00000000..fe7aa46e
+--- /dev/null
++++ b/package/libs/libubox/patches/001-uloop-fix-use-after-free-when-cancelling-interval-ti.patch
+@@ -0,0 +1,45 @@
++From e2fa9dcf67a86144027fb9f107eadc060c4a6bb6 Mon Sep 17 00:00:00 2001
++From: Felix Fietkau <nbd@nbd.name>
++Date: Wed, 20 May 2026 15:30:40 +0000
++Subject: [PATCH] uloop: fix use-after-free when cancelling interval timers
++
++timer_remove() called __uloop_fd_delete() directly, which removes the
++timerfd from epoll but does not purge pending events from the cur_fds[]
++batch cache. When an interval was cancelled while one of its events was
++still queued for dispatch, the event loop later dereferenced a dangling
++uloop_fd pointer. Route the removal through uloop_fd_delete() instead,
++which clears the stale cur_fds[] entries.
++
++Signed-off-by: Felix Fietkau <nbd@nbd.name>
++---
++ uloop-epoll.c | 12 ++++++------
++ 1 file changed, 6 insertions(+), 6 deletions(-)
++
++diff --git a/uloop-epoll.c b/uloop-epoll.c
++index e217cbe..638879f 100644
++--- a/uloop-epoll.c
+++++ b/uloop-epoll.c
++@@ -168,14 +168,14 @@ err:
++ 
++ static int timer_remove(struct uloop_interval *tm)
++ {
++-	int ret = __uloop_fd_delete(&tm->priv.ufd);
+++	if (!tm->priv.ufd.registered)
+++		return -1;
++ 
++-	if (ret == 0) {
++-		close(tm->priv.ufd.fd);
++-		memset(&tm->priv.ufd, 0, sizeof(tm->priv.ufd));
++-	}
+++	uloop_fd_delete(&tm->priv.ufd);
+++	close(tm->priv.ufd.fd);
+++	memset(&tm->priv.ufd, 0, sizeof(tm->priv.ufd));
++ 
++-	return ret;
+++	return 0;
++ }
++ 
++ static int64_t timer_next(struct uloop_interval *tm)
++-- 
++2.43.0
++
